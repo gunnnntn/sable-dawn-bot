@@ -6,10 +6,11 @@
 
 ![Cover](screenshots/1-cover.jpg)
 
-Dawn over a living island. You fly the mail plane *Kestrel* on the
-morning route: six golden rings over the harbour, the pine shoulder,
-the massif crown and the lighthouse turn — then home to the strip
-while the village windows are still lit.
+Dawn over a living island. You fly *Kestrel*, a big high-wing island
+commuter (PK-SBL) with a cargo pod, strut-braced wing and three-blade
+prop, on the morning mail route: six golden rings over the harbour,
+the pine shoulder, the massif crown and the lighthouse turn — then
+home to the strip while the village windows are still lit.
 
 ## How to play
 

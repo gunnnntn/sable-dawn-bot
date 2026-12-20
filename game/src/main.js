@@ -412,17 +412,20 @@
     var desired;
     if (camMode === 2) {
       var side = new THREE.Vector3(fwd.z, 0, -fwd.x).normalize();
-      desired = state.pos.clone().addScaledVector(side, 74).add(new THREE.Vector3(0, 13, 0));
+      desired = state.pos.clone().addScaledVector(side, 52).add(new THREE.Vector3(0, 9, 0));
     } else {
-      desired = state.pos.clone().addScaledVector(fwd, -62).add(new THREE.Vector3(0, 17, 0));
+      /* close chase: the big commuter fills the frame, ring stays ahead */
+      var sideOff = new THREE.Vector3(fwd.z, 0, -fwd.x).normalize();
+      desired = state.pos.clone().addScaledVector(fwd, -43)
+        .addScaledVector(sideOff, 7).add(new THREE.Vector3(0, 11, 0));
     }
     var minY = Math.max(SD.heightAt(desired.x, desired.z), 0) + 7;
     if (desired.y < minY) desired.y = minY;
     var k = shotPose > 0 ? 1 : Math.min(1, dt * 4.2);
     camPos.lerp(desired, k);
     camera.position.copy(camPos);
-    var look = state.pos.clone().addScaledVector(fwd, camMode === 2 ? 6 : 46);
-    look.y += camMode === 2 ? 2 : 4;
+    var look = state.pos.clone().addScaledVector(fwd, camMode === 2 ? 2 : 30);
+    look.y += camMode === 2 ? 1 : 2.5;
     camera.lookAt(look);
     if (camMode === 0) camera.rotateZ(-state.bank * 0.32);
     void up;
