@@ -12,7 +12,7 @@
   SD.WORLD_CONFIG = {
     townHouses: 54, townSpacing: 36, hamletHouses: 26, loneFarms: 8,
     houseScale: [0.86, 1.18], cityTowers: 6, towerHeight: [70, 128],
-    forestTrees: 3120, mapAreaScale: 5, mapLinearScale: 2.236, roadWidthTown: 24, roadWidthArterial: 26, roadWidthDirt: 11,
+    forestTrees: 3430, mapAreaScale: 10, mapLinearScale: 3.162, roadWidthTown: 24, roadWidthArterial: 26, roadWidthDirt: 11,
     zones: 'city|housing|port+industry east bay|airport plain|coastal village|mountain village|farm|forest|mountain|water',
     riverWidth: [10, 26], lakeRadius: 118, volcanoHeight: 205,
     islets: 3, movingCars: 8, movingShips: 2, trains: 2,
@@ -48,7 +48,7 @@
   SD.buildLandmarks = function (scene, sunset) {
     var r = SD.rng(777001);
     var group = new THREE.Group();
-    var H = SD.heightAt;
+    var H = SD.designHeight; /* design coords; mat4 deforms once, y preserved */
     var mat4 = SD.mat4;
     var movers = { cars: [], ships: [], trains: [], spinners: [], blinkers: [], smokes: [], planes: [] };
 
@@ -86,6 +86,8 @@
     function A(mat, geo, x, y, z, rx, ry, rz, sx, sy, sz) {
       if (!colMap.has(mat)) colMap.set(mat, []);
       colMap.get(mat).push({ geo: geo, m: mat4(x, y, z, rx, ry, rz, sx, sy, sz) });
+      var lmp = (!SD._rawCoords && Math.hypot(x, z) > 95) ? SD.mapPoint(x, z) : [x, z];
+      SD.PLACEMENTS.push({ src: 'landmarks', mat: mat, x: lmp[0], y: y, z: lmp[1] });
     }
     function box(mat, w, h, d, x, y, z, ry) {
       A(mat, new THREE.BoxGeometry(w, h, d), x, y, z, 0, ry || 0, 0);
@@ -257,7 +259,7 @@
         wheel.add(cab);
       }
       var wmp = SD.mapPoint(x, z);
-      wheel.position.set(wmp[0], Math.max(H(wmp[0], wmp[1]), 2) + 30, wmp[1]);
+      wheel.position.set(wmp[0], Math.max(SD.heightAt(wmp[0], wmp[1]), 2) + 30, wmp[1]);
       group.add(wheel);
       movers.spinners.push({ obj: wheel, axis: 'z', speed: 0.16 });
       [[-14, 0], [14, 0]].forEach(function (p) {
@@ -268,7 +270,7 @@
       for (var ci = 0; ci <= 40; ci++) {
         var ca = ci / 40 * Math.PI * 2;
         var cmp2 = SD.mapPoint(x + 62, z);
-        pts.push(new THREE.Vector3(cmp2[0] + Math.cos(ca) * 44, Math.max(H(cmp2[0], cmp2[1]), 2) + 16 + Math.sin(ca * 3) * 9, cmp2[1] + Math.sin(ca) * 30));
+        pts.push(new THREE.Vector3(cmp2[0] + Math.cos(ca) * 44, Math.max(SD.heightAt(cmp2[0], cmp2[1]), 2) + 16 + Math.sin(ca * 3) * 9, cmp2[1] + Math.sin(ca) * 30));
       }
       var track = new THREE.Mesh(
         new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, true), 90, 0.55, 6, true), M.red);
@@ -378,7 +380,7 @@
           map: SD.tex.cloud, transparent: true, depthWrite: false, opacity: 0.4, color: 0xcfc8c0
         }));
         var vmp = SD.mapPoint(vx, vz);
-        sp.userData = { src: new THREE.Vector3(vmp[0], H(vmp[0], vmp[1]) + 16, vmp[1]), phase: pi3 / 9, rise: 170 };
+        sp.userData = { src: new THREE.Vector3(vmp[0], SD.heightAt(vmp[0], vmp[1]) + 16, vmp[1]), phase: pi3 / 9, rise: 170 };
         group.add(sp);
         movers.smokes.push(sp);
       }
@@ -540,7 +542,7 @@
       var pos = geo.attributes.position;
       var smp = SD.mapPoint(x, z);
       for (var i = 0; i < pos.count; i++) {
-        pos.setZ(i, H(smp[0] + pos.getX(i), smp[1] + pos.getY(i)) - H(smp[0], smp[1]));
+        pos.setZ(i, SD.heightAt(smp[0] + pos.getX(i), smp[1] + pos.getY(i)) - SD.heightAt(smp[0], smp[1]));
       }
       geo.computeVertexNormals();
       A(mat, geo, x, H(x, z) + (lift || 0.3), z, -Math.PI / 2, 0, 0);
@@ -578,7 +580,7 @@
           map: SD.tex.cloud, transparent: true, depthWrite: false, opacity: 0.42
         }));
         var imp = SD.mapPoint(x + 52, z - 8);
-        sp.userData = { src: new THREE.Vector3(imp[0], H(imp[0], imp[1]) + 88, imp[1]), phase: spi / 8, rise: 84 };
+        sp.userData = { src: new THREE.Vector3(imp[0], SD.heightAt(imp[0], imp[1]) + 88, imp[1]), phase: spi / 8, rise: 84 };
         group.add(sp);
         movers.smokes.push(sp);
       }
@@ -635,7 +637,7 @@
         rotor.add(holder);
       }
       var tmp3 = SD.mapPoint(wtx, wtz);
-      rotor.position.set(tmp3[0], H(tmp3[0], tmp3[1]) + 52, tmp3[1] + 2.4);
+      rotor.position.set(tmp3[0], SD.heightAt(tmp3[0], tmp3[1]) + 52, tmp3[1] + 2.4);
       group.add(rotor);
       movers.spinners.push({ obj: rotor, axis: 'z', speed: 0.85 + r() * 0.4 });
     }
@@ -648,7 +650,7 @@
       var lamp = new THREE.Mesh(new THREE.SphereGeometry(1.5, 8, 6),
         new THREE.MeshStandardMaterial({ color: 0x330000, emissive: 0xff2222, emissiveIntensity: 2.6 }));
       var lmp3 = SD.mapPoint(p[0], p[1]);
-      lamp.position.set(lmp3[0], H(lmp3[0], lmp3[1]) + 75.5, lmp3[1]);
+      lamp.position.set(lmp3[0], SD.heightAt(lmp3[0], lmp3[1]) + 75.5, lmp3[1]);
       group.add(lamp);
       movers.blinkers.push(lamp);
     });
@@ -678,7 +680,7 @@
         sails.add(sh);
       }
       var smp3 = SD.mapPoint(wx3, wz3);
-      sails.position.set(smp3[0], H(smp3[0], smp3[1]) + 28, smp3[1] + 8.6);
+      sails.position.set(smp3[0], SD.heightAt(smp3[0], smp3[1]) + 28, smp3[1] + 8.6);
       group.add(sails);
       movers.spinners.push({ obj: sails, axis: 'z', speed: 0.34 });
     })();
@@ -692,7 +694,7 @@
     function elevatedPath(oldPts, width) {
       var pts = oldPts.map(function (q) {
         var mp = SD.mapPoint(q[0], q[2]);
-        return [mp[0], q[1] + H(mp[0], mp[1]) - H(q[0], q[2]), mp[1]];
+        return [mp[0], q[1] + SD.heightAt(mp[0], mp[1]) - H(q[0], q[2]), mp[1]];
       });
       SD._rawCoords = true;
       for (var i = 0; i < pts.length - 1; i++) {
@@ -738,7 +740,7 @@
         var tx = 700 + 280 * t, tz = 560 + 60 * t;
         /* box() goes through mat4 deformation; y is absolute deck height,
            so pre-compensate the terrain delta mat4 will add */
-        var bmp4 = SD.mapPoint(tx, tz), dy4 = H(tx, tz) - H(bmp4[0], bmp4[1]);
+        var bmp4 = SD.mapPoint(tx, tz), dy4 = H(tx, tz) - SD.heightAt(bmp4[0], bmp4[1]);
         box(M.white, 5, 74, 5, tx, 34 + dy4, tz - 9, -0.21);
         box(M.white, 5, 74, 5, tx, 34 + dy4, tz + 9, -0.21);
         box(M.white, 4, 4, 23, tx, 62 + dy4, tz, -0.21);
@@ -770,7 +772,7 @@
     function railCurve(pts) {
       var v = pts.map(function (p) {
         var mp = SD.mapPoint(p[0], p[1]);
-        return new THREE.Vector3(mp[0], Math.max(H(mp[0], mp[1]), 2) + 1.7, mp[1]);
+        return new THREE.Vector3(mp[0], Math.max(SD.heightAt(mp[0], mp[1]), 2) + 1.7, mp[1]);
       });
       for (var pass = 0; pass < 3; pass++) {
         for (var i = 1; i < v.length - 1; i++) {
@@ -865,7 +867,7 @@
       tube.rotation.z = Math.PI / 2;
       tube.rotation.y = -ang;
       var tump = SD.mapPoint(mx, mz);
-      tube.position.set(tump[0], H(tump[0], tump[1]) + 4, tump[1]);
+      tube.position.set(tump[0], SD.heightAt(tump[0], tump[1]) + 4, tump[1]);
       group.add(tube);
       [0, 1].forEach(function (e) {
         var px = e ? bx : ax, pz = e ? bz : az;
@@ -982,7 +984,7 @@
     })();
     var hsrCurve = new THREE.CatmullRomCurve3([-620, 0, 620].map(function (hx) {
       var mp = SD.mapPoint(hx, 268);
-      return new THREE.Vector3(mp[0], H(mp[0], mp[1]) + 31.2, mp[1]);
+      return new THREE.Vector3(mp[0], SD.heightAt(mp[0], mp[1]) + 31.2, mp[1]);
     }));
     movers.trains.push({ obj: makeTrain(5, liveries.white, [liveries.teal, liveries.white, liveries.teal, liveries.white]),
       curve: hsrCurve, off: 0, speed: 0.0105, phase: 0.45, dir: -1 });
@@ -999,7 +1001,7 @@
         box(M.darkRock, 7, 6, 7, cx3, cy3 + 41, cz3 + 34);
       });
       for (var cti = 0; cti < 63; cti++) {
-        var ctx = 545 + (cti % 9) * 18, ctz = 664 + ((cti / 9) | 0) * 11;
+        var ctx = 545 + (cti % 9) * 18, ctz = 638 + ((cti / 9) | 0) * 9; /* on the bench */
         box(M.container[cti % M.container.length], 15, 6.4, 7.6,
           ctx, H(ctx, ctz) + 3.4 + (cti % 11 === 0 ? 6.4 : 0), ctz, (r() - 0.5) * 0.08);
       }
@@ -1080,7 +1082,7 @@
       var lane = mci % 2 ? 437 : 423;
       var carMp = SD.mapPoint(-380 + mci * 96, lane);
       var laneA = SD.mapPoint(0, 423)[1], laneB = SD.mapPoint(0, 437)[1];
-      car.position.set(carMp[0], H(carMp[0], carMp[1]) + 0.6, carMp[1]);
+      car.position.set(carMp[0], SD.heightAt(carMp[0], carMp[1]) + 0.6, carMp[1]);
       if (mci % 2) car.rotation.y = Math.PI;
       movers.cars.push({ obj: car, min: SD.mapPoint(-470, 430)[0], max: SD.mapPoint(470, 430)[0],
         speed: 19 + r() * 10, dir: mci % 2 ? -1 : 1, laneA: laneA, laneB: laneB });
@@ -1088,7 +1090,7 @@
     for (var tri = 0; tri < 5; tri++) {
       var truck = makeVehicle(true, M.container[tri % M.container.length]);
       var truckMp = SD.mapPoint(470 + tri * 82, tri % 2 ? 647 : 633);
-      truck.position.set(truckMp[0], H(truckMp[0], truckMp[1]) + 0.6, truckMp[1]);
+      truck.position.set(truckMp[0], SD.heightAt(truckMp[0], truckMp[1]) + 0.6, truckMp[1]);
       if (tri % 2) truck.rotation.y = Math.PI;
       movers.cars.push({ obj: truck, min: SD.mapPoint(445, 640)[0], max: SD.mapPoint(855, 640)[0],
         speed: 16 + r() * 7, dir: tri % 2 ? -1 : 1,
@@ -1183,7 +1185,7 @@
       var pos = geo.attributes.position;
       for (var i = 0; i < pos.count; i++) {
         var bmp3 = SD.mapPoint(-140, 724);
-        pos.setZ(i, H(bmp3[0] + pos.getX(i), bmp3[1] + pos.getY(i)) - H(bmp3[0], bmp3[1]));
+        pos.setZ(i, SD.heightAt(bmp3[0] + pos.getX(i), bmp3[1] + pos.getY(i)) - SD.heightAt(bmp3[0], bmp3[1]));
       }
       geo.computeVertexNormals();
       A(sandMat, geo, -140, H(-140, 724) + 0.42, 724, -Math.PI / 2, 0, 0);
@@ -1405,7 +1407,7 @@
         movers.planes.forEach(function (p) {
           if (p.kind === 'circuit') {
             var a = t * 0.055 + p.phase;
-            p.obj.position.set(Math.cos(a) * 1386, 245 + Math.sin(t * 0.3) * 16, Math.sin(a) * 1163 + 134);
+            p.obj.position.set(Math.cos(a) * 1960, 300 + Math.sin(t * 0.3) * 16, Math.sin(a) * 1640 + 190);
             p.obj.rotation.y = -a - Math.PI / 2 + Math.PI;
             p.obj.rotation.z = 0.22;
           } else if (p.kind === 'depart') {
@@ -1446,9 +1448,9 @@
     var flash = new THREE.PointLight(0xcfe0ff, 0, 4000);
     scene.add(flash);
     var presets = {
-      dawn: { sun: 0xffb066, sunI: 2.9, dir: [-0.85, 0.2, -0.38], hemi: 0xffc9a3, hemiI: 0.92, fog: 0xc98a5e, near: 1300, far: 7600, exp: 1.06 },
-      day: { sun: 0xfff0da, sunI: 2.8, dir: [0.58, 0.62, -0.42], hemi: 0xbcd9f2, hemiI: 0.98, fog: 0xbcd4e6, near: 1600, far: 9000, exp: 1.04 },
-      sunset: { sun: 0xff9a4e, sunI: 3.3, dir: [-0.85, 0.17, -0.38], hemi: 0xffc9a3, hemiI: 0.92, fog: 0xc98a5e, near: 1300, far: 7600, exp: 1.06 },
+      dawn: { sun: 0xffb066, sunI: 2.9, dir: [-0.85, 0.2, -0.38], hemi: 0xffc9a3, hemiI: 0.92, fog: 0xc98a5e, near: 1300, far: 10800, exp: 1.06 },
+      day: { sun: 0xfff0da, sunI: 2.8, dir: [0.58, 0.62, -0.42], hemi: 0xbcd9f2, hemiI: 0.98, fog: 0xbcd4e6, near: 1600, far: 12800, exp: 1.04 },
+      sunset: { sun: 0xff9a4e, sunI: 3.3, dir: [-0.85, 0.17, -0.38], hemi: 0xffc9a3, hemiI: 0.92, fog: 0xc98a5e, near: 1300, far: 10800, exp: 1.06 },
       night: { sun: 0x8aa8d8, sunI: 0.5, dir: [0.4, 0.5, 0.6], hemi: 0x2c3c5c, hemiI: 0.55, fog: 0x14202f, near: 900, far: 5600, exp: 0.98 }
     };
     function apply() {

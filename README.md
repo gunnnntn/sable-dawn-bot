@@ -29,8 +29,12 @@ on the strip mid-route and refuel.
 
 ## The world
 
-**v6 — 5x map.** The playable island area is five times the v5 map
-(about 2.24x in each direction). Downtown/housing, the airport plain,
+**v7 — 10x map.** The playable island area is ten times the v5 map
+(about 3.16x in each direction). Terrain height is evaluated through
+the exact inverse of the zone-spreading deformation, and a programmatic
+placement audit (`__sable.audit()`) verifies no house, building, tree,
+road or rail sits in the sea — only intentional stilt houses, mangroves,
+quay structures and boats are over water. Downtown/housing, the airport plain,
 the east port/industry bay, the beach resort, the mountain village,
 farms, lake, forest and volcano now sit far apart with real
 countryside, river valley, highways and inland rail corridors between
