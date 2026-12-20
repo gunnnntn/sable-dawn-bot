@@ -159,9 +159,10 @@
     var mat = SD.mat.ground.clone();
     mat.vertexColors = true;
     mat.map = SD.mat.ground.map.clone();
-    mat.map.repeat.set(150, 150);
+    mat.map.repeat.set(90, 90);
     mat.normalMap = SD.mat.ground.normalMap.clone();
-    mat.normalMap.repeat.set(150, 150);
+    mat.normalMap.repeat.set(90, 90);
+    mat.normalScale = new THREE.Vector2(0.32, 0.32);
     var mesh = new THREE.Mesh(geo, mat);
     mesh.receiveShadow = true;
     scene.add(mesh);

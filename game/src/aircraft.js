@@ -375,8 +375,8 @@
     pit.userData = { gauges: gauges, lever: lever, yoke: yoke, attBar: attBar, compNeedle: compNeedle };
     pit.update = function (st) {
       function set(name, frac) {
-        gauges[name].rotation.z = Math.PI * 0.75 + Math.max(0, Math.min(1, frac)) * Math.PI * 1.5 - Math.PI / 2 + Math.PI;
-        gauges[name].rotation.z = -(Math.PI * 0.75 + Math.max(0, Math.min(1, frac)) * Math.PI * 1.5) + Math.PI / 2;
+        var f = Math.max(0, Math.min(1, frac));
+        gauges[name].rotation.z = (135 - 270 * f) * Math.PI / 180;
       }
       set('speed', st.speed / 200);
       set('alt', (st.alt / 100) / 40);
