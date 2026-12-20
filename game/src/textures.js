@@ -230,6 +230,149 @@
     return c;
   }
 
+  /* ---- forest surfaces (v3 rework) ---- */
+
+  function bark() {
+    var r = rng(60221), c = canvas(256, 256), x = c.getContext('2d');
+    x.fillStyle = '#4a3a2c'; x.fillRect(0, 0, 256, 256);
+    /* long vertical bark plates with deep fissures between them */
+    for (var p = 0; p < 26; p++) {
+      var px = r() * 256, pw = 7 + r() * 15, tone = 0.72 + r() * 0.62;
+      x.fillStyle = 'rgb(' + (104 * tone | 0) + ',' + (82 * tone | 0) + ',' + (60 * tone | 0) + ')';
+      x.beginPath();
+      x.moveTo(px, -8);
+      x.bezierCurveTo(px + (r() - 0.5) * 14, 80, px + pw + (r() - 0.5) * 14, 170, px + pw * 0.6, 264);
+      x.lineTo(px - pw * 0.4, 264);
+      x.bezierCurveTo(px - pw + (r() - 0.5) * 12, 170, px - (r() - 0.5) * 12, 80, px, -8);
+      x.fill();
+      x.strokeStyle = 'rgba(24,16,10,0.75)';
+      x.lineWidth = 1.6 + r() * 2.2;
+      x.beginPath();
+      x.moveTo(px - pw * 0.5, -6);
+      x.bezierCurveTo(px - pw * 0.5 + (r() - 0.5) * 12, 90, px - pw * 0.4 + (r() - 0.5) * 12, 180, px - pw * 0.5, 262);
+      x.stroke();
+      x.strokeStyle = 'rgba(214,186,150,0.28)';
+      x.lineWidth = 1 + r() * 1.6;
+      x.beginPath();
+      x.moveTo(px + pw * 0.18, 0);
+      x.bezierCurveTo(px + pw * 0.18 + (r() - 0.5) * 9, 90, px + pw * 0.1 + (r() - 0.5) * 9, 180, px + pw * 0.16, 256);
+      x.stroke();
+    }
+    /* knots + horizontal checks */
+    for (var k = 0; k < 14; k++) {
+      var kx = r() * 256, ky = r() * 256;
+      x.fillStyle = 'rgba(30,20,12,0.85)';
+      x.beginPath(); x.ellipse(kx, ky, 2.4 + r() * 3.4, 3.6 + r() * 5, 0, 0, 6.3); x.fill();
+      x.strokeStyle = 'rgba(150,118,84,0.5)'; x.lineWidth = 1.4;
+      x.beginPath(); x.ellipse(kx, ky, 5 + r() * 4, 8 + r() * 6, 0, 0, 6.3); x.stroke();
+    }
+    for (var h = 0; h < 70; h++) {
+      x.strokeStyle = 'rgba(28,19,12,' + (0.25 + r() * 0.4) + ')';
+      x.lineWidth = 0.8 + r() * 1.4;
+      var hx = r() * 256, hy = r() * 256;
+      x.beginPath(); x.moveTo(hx, hy); x.lineTo(hx + 6 + r() * 18, hy + (r() - 0.5) * 5); x.stroke();
+    }
+    speckle(x, r, 256, 256, 700, ['#5d6b3f', '#42502e', '#7d8a52'], 0.10, 0.4, 0.8, 3.4); /* moss */
+    speckle(x, r, 256, 256, 900, ['#2c2016', '#a8895f'], 0.15, 0.45, 0.5, 2);
+    return c;
+  }
+
+  function pineNeedles() {
+    var r = rng(71717), c = canvas(256, 256), x = c.getContext('2d');
+    x.fillStyle = '#22371f'; x.fillRect(0, 0, 256, 256);
+    blotch(x, r, 256, 256, 46, ['#16260f', '#2e4a26', '#3c5a2e'], 0.55, 24, 90);
+    /* thousands of short needle strokes, drooping downward */
+    for (var i = 0; i < 5200; i++) {
+      var nx = r() * 256, ny = r() * 256, len = 7 + r() * 15;
+      var ang = Math.PI / 2 + (r() - 0.5) * 1.5;
+      var tone = 0.55 + r() * 1.05;
+      x.strokeStyle = 'rgba(' + (44 * tone | 0) + ',' + (84 * tone | 0) + ',' + (42 * tone | 0) + ',' + (0.55 + r() * 0.45) + ')';
+      x.lineWidth = 0.9 + r() * 1.1;
+      x.beginPath();
+      x.moveTo(nx, ny);
+      x.quadraticCurveTo(nx + Math.cos(ang) * len * 0.6, ny + Math.sin(ang) * len * 0.6,
+        nx + Math.cos(ang) * len, ny + Math.sin(ang) * len + len * 0.22);
+      x.stroke();
+    }
+    /* sunlit needle tips */
+    for (var t = 0; t < 900; t++) {
+      var tx = r() * 256, ty = r() * 256;
+      x.strokeStyle = 'rgba(168,196,110,' + (0.25 + r() * 0.5) + ')';
+      x.lineWidth = 0.8 + r();
+      x.beginPath(); x.moveTo(tx, ty); x.lineTo(tx + (r() - 0.5) * 8, ty + 5 + r() * 8); x.stroke();
+    }
+    /* brown twig bits showing through */
+    for (var b = 0; b < 130; b++) {
+      x.strokeStyle = 'rgba(96,66,40,' + (0.35 + r() * 0.45) + ')';
+      x.lineWidth = 1 + r() * 1.8;
+      var bx = r() * 256, by = r() * 256;
+      x.beginPath(); x.moveTo(bx, by); x.lineTo(bx + (r() - 0.5) * 26, by + 8 + r() * 20); x.stroke();
+    }
+    return c;
+  }
+
+  function broadleaf() {
+    var r = rng(83838), c = canvas(256, 256), x = c.getContext('2d');
+    x.fillStyle = '#2c4526'; x.fillRect(0, 0, 256, 256);
+    blotch(x, r, 256, 256, 40, ['#1e3319', '#3a5c2e', '#476b34'], 0.55, 26, 95);
+    /* clustered individual leaves with a centre vein */
+    for (var i = 0; i < 1500; i++) {
+      var lx = r() * 256, ly = r() * 256, s = 3.4 + r() * 7.5, rot = r() * 3.2;
+      var tone = 0.55 + r() * 1.0;
+      x.save();
+      x.translate(lx, ly); x.rotate(rot);
+      x.fillStyle = 'rgba(' + (62 * tone | 0) + ',' + (110 * tone | 0) + ',' + (52 * tone | 0) + ',' + (0.7 + r() * 0.3) + ')';
+      x.beginPath();
+      x.moveTo(0, -s);
+      x.quadraticCurveTo(s * 0.62, -s * 0.25, 0, s);
+      x.quadraticCurveTo(-s * 0.62, -s * 0.25, 0, -s);
+      x.fill();
+      x.strokeStyle = 'rgba(20,34,16,0.45)';
+      x.lineWidth = 0.7;
+      x.beginPath(); x.moveTo(0, -s * 0.9); x.lineTo(0, s * 0.9); x.stroke();
+      x.restore();
+    }
+    /* warm sun flecks + a few yellowing leaves */
+    speckle(x, r, 256, 256, 420, ['#c9d68a', '#a9bd6c'], 0.18, 0.5, 0.7, 2.4);
+    speckle(x, r, 256, 256, 90, ['#c2a24e', '#a87f38'], 0.25, 0.55, 1, 3);
+    return c;
+  }
+
+  function palmFrond() {
+    var r = rng(94949), c = canvas(256, 128), x = c.getContext('2d');
+    x.clearRect(0, 0, 256, 128);
+    /* central rib running left (base) to right (tip) */
+    x.strokeStyle = 'rgba(92,84,44,0.95)';
+    x.lineWidth = 5;
+    x.beginPath(); x.moveTo(0, 64); x.quadraticCurveTo(128, 56, 256, 66); x.stroke();
+    /* leaflets angled toward the tip, longest mid-frond */
+    for (var i = 0; i < 120; i++) {
+      var t = i / 120;
+      var bx = 6 + t * 244, by = 64 - Math.sin(t * Math.PI) * 7 + t * 4;
+      var len = (14 + Math.sin(Math.min(t * 1.25, 1) * Math.PI) * 46) * (0.82 + r() * 0.36);
+      for (var side = -1; side <= 1; side += 2) {
+        var tone = 0.6 + r() * 0.85;
+        x.strokeStyle = 'rgba(' + (52 * tone | 0) + ',' + (104 * tone | 0) + ',' + (48 * tone | 0) + ',' + (0.82 + r() * 0.18) + ')';
+        x.lineWidth = 2.2 + r() * 2.0;
+        x.beginPath();
+        x.moveTo(bx, by);
+        x.quadraticCurveTo(bx + len * 0.42, by + side * len * 0.55,
+          bx + len * 0.62, by + side * len * (0.92 + r() * 0.2));
+        x.stroke();
+      }
+    }
+    /* dry brown leaflets near the base */
+    for (var d = 0; d < 26; d++) {
+      var dx = r() * 60, dlen = 16 + r() * 30, dside = r() < 0.5 ? -1 : 1;
+      x.strokeStyle = 'rgba(150,112,58,' + (0.5 + r() * 0.4) + ')';
+      x.lineWidth = 1.6 + r() * 1.6;
+      x.beginPath(); x.moveTo(dx, 64);
+      x.quadraticCurveTo(dx + dlen * 0.4, 64 + dside * dlen * 0.6, dx + dlen * 0.55, 64 + dside * dlen);
+      x.stroke();
+    }
+    return c;
+  }
+
   function fieldCrop() {
     var r = rng(8888), c = canvas(256, 256), x = c.getContext('2d');
     x.fillStyle = '#7d8f4c'; x.fillRect(0, 0, 256, 256);
@@ -374,6 +517,12 @@
       runway: mat(runwayStrip(), { normal: 1.2, roughness: 0.95 }),
       wood: mat(wood(), { normal: 1.8, roughness: 0.9 }),
       foliage: mat(foliage(), { normal: 2.4, roughness: 1 }),
+      bark: mat(bark(), { normal: 3.2, roughness: 1, repeat: [2, 2] }),
+      pineFoliage: mat(pineNeedles(), { normal: 2.8, roughness: 1, repeat: [3, 2] }),
+      broadFoliage: mat(broadleaf(), { normal: 2.6, roughness: 1, repeat: [2, 2] }),
+      palmFrond: new THREE.MeshStandardMaterial({
+        map: toTex(palmFrond()), alphaTest: 0.42, side: THREE.DoubleSide, roughness: 0.95
+      }),
       crop: mat(fieldCrop(), { normal: 1.4, roughness: 1 }),
       plaster: plasterTones.map(function (t) { return mat(plaster(t, '#b8a888'), { normal: 1.5, roughness: 0.96 }); }),
       glassLit: new THREE.MeshStandardMaterial({
@@ -390,7 +539,7 @@
       planeTeal: new THREE.MeshStandardMaterial({ color: 0x3d6b6b, roughness: 0.45, metalness: 0.3 }),
       tyre: new THREE.MeshStandardMaterial({ color: 0x1c1e20, roughness: 0.95 })
     };
-    SD.mat.foliage.flatShading = true;
+    SD.mat.foliage.flatShading = false;
     SD.tex.foam = toTex(foamBand());
     SD.tex.cloud = toTex(cloudPuff());
     SD.tex.blob = toTex(blobAO());

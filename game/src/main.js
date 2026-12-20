@@ -447,7 +447,7 @@
       state.speed = 92; state.throttle = 0.82; state.ring = 1; state.score = 840; state.combo = 2;
       camMode = 1;
     } else if (n === 3) {
-      state.pos.set(348, 302, -38);
+      state.pos.set(318, 196, 6);
       state.yaw = -0.76; state.pitch = -0.04; state.bank = 0.5;
       state.speed = 96; state.throttle = 0.86; state.ring = 4; state.score = 2680; state.combo = 3;
       camMode = 2;

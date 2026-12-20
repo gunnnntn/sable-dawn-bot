@@ -641,107 +641,360 @@
     return { group: g, sock: sock };
   }
 
-  /* ---------- forest, rocks, grass ---------- */
+  /* ---------- forest, rocks, grass (v3 rework) ----------
+     Five instanced species with real silhouettes: layered pines,
+     umbrella pines, lumpy broadleaf canopies, flat-top acacias and
+     leaning beach palms. Trunk+branches and canopy are separate
+     instanced meshes sharing one transform per tree, so ~1,950
+     trees cost ten draw calls. */
+  function mergeParts(parts) {
+    var pos = [], nor = [], uv = [], idx = [], base = 0;
+    parts.forEach(function (part) {
+      var g = part.geo.clone();
+      if (part.m) g.applyMatrix4(part.m);
+      var p = g.attributes.position, n = g.attributes.normal, u = g.attributes.uv;
+      for (var i = 0; i < p.count; i++) {
+        pos.push(p.getX(i), p.getY(i), p.getZ(i));
+        nor.push(n.getX(i), n.getY(i), n.getZ(i));
+        uv.push(u ? u.getX(i) : 0, u ? u.getY(i) : 0);
+      }
+      if (g.index) {
+        for (var j = 0; j < g.index.count; j++) idx.push(base + g.index.getX(j));
+      } else {
+        for (var k = 0; k < p.count; k++) idx.push(base + k);
+      }
+      base += p.count;
+      g.dispose();
+    });
+    var out = new THREE.BufferGeometry();
+    out.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    out.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+    out.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    out.setIndex(idx);
+    return out;
+  }
+  function mat4(x, y, z, rx, ry, rz, sx, sy, sz) {
+    var q = new THREE.Quaternion().setFromEuler(new THREE.Euler(rx || 0, ry || 0, rz || 0));
+    return new THREE.Matrix4().compose(
+      new THREE.Vector3(x, y, z), q,
+      new THREE.Vector3(sx == null ? 1 : sx, sy == null ? 1 : sy, sz == null ? 1 : sz));
+  }
+  /* radial jitter so no two canopy layers read as perfect cones */
+  function jitterRadial(geo, amt, seed) {
+    var p = geo.attributes.position;
+    for (var i = 0; i < p.count; i++) {
+      var x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+      var ang = Math.atan2(z, x);
+      var n = hash(Math.round((ang + Math.PI) * 7.3) + seed, Math.round(y * 1.7) + seed * 3);
+      var s = 1 + (n - 0.5) * 2 * amt;
+      p.setXYZ(i, x * s, y + (hash(i, seed) - 0.5) * amt * 3.2, z * s);
+    }
+    geo.computeVertexNormals();
+    return geo;
+  }
+  function blobGeo(radius, seed) {
+    var g = new THREE.SphereGeometry(radius, 8, 6);
+    var p = g.attributes.position;
+    var v = new THREE.Vector3();
+    for (var i = 0; i < p.count; i++) {
+      v.set(p.getX(i), p.getY(i), p.getZ(i));
+      var n = fbm(v.x * 0.22 + seed, (v.y + v.z) * 0.22 - seed, 3);
+      v.multiplyScalar(0.82 + n * 0.42);
+      p.setXYZ(i, v.x, v.y, v.z);
+    }
+    g.computeVertexNormals();
+    return g;
+  }
+  function branchGeo(len, rBase, tilt, yaw, x, y, z) {
+    var g = new THREE.CylinderGeometry(rBase * 0.45, rBase, len, 6);
+    g.translate(0, len / 2, 0);
+    return { geo: g, m: mat4(x, y, z, 0, yaw, tilt) };
+  }
+
+  /* --- species geometry builders (unit tree, ground at y=0) --- */
+  function pineTrunkGeo(h) {
+    var parts = [
+      { geo: new THREE.CylinderGeometry(0.5, 1.25, h, 7), m: mat4(0, h / 2, 0) },
+      { geo: new THREE.CylinderGeometry(1.15, 1.9, 2.6, 7), m: mat4(0, 1.1, 0) } /* root flare */
+    ];
+    for (var i = 0; i < 7; i++) {
+      var t = i / 7;
+      parts.push(branchGeo(5.5 - t * 3.2, 0.30 - t * 0.13, 1.15 + t * 0.25, i * 2.4,
+        0, h * (0.42 + t * 0.5), 0));
+    }
+    return mergeParts(parts);
+  }
+  function pineCanopyGeo(layers, baseR, y0, y1, seed) {
+    var parts = [];
+    for (var i = 0; i < layers; i++) {
+      var t = layers === 1 ? 0 : i / (layers - 1);
+      var r = baseR * (1 - t * 0.80) + 0.9;
+      var y = y0 + (y1 - y0) * t;
+      var skirt = new THREE.ConeGeometry(r, 5.2 - t * 1.6, 9, 1, true);
+      jitterRadial(skirt, 0.16, seed + i * 11);
+      parts.push({ geo: skirt, m: mat4(0, y, 0, 0, i * 0.7, 0, 1, 1, 1) });
+      /* drooping needle pad under each skirt rim */
+      var pad = new THREE.ConeGeometry(r * 0.94, 2.0, 9, 1, true);
+      jitterRadial(pad, 0.20, seed + i * 23 + 5);
+      parts.push({ geo: pad, m: mat4(0, y - 2.1, 0, Math.PI, i * 1.3, 0, 1, 1, 1) });
+    }
+    var tip = new THREE.ConeGeometry(1.7, 7.5, 8);
+    jitterRadial(tip, 0.13, seed + 99);
+    parts.push({ geo: tip, m: mat4(0, y1 + 4.4, 0) });
+    return mergeParts(parts);
+  }
+  function broadTrunkGeo(h, spread) {
+    var parts = [
+      { geo: new THREE.CylinderGeometry(0.85, 1.7, h, 8), m: mat4(0, h / 2, 0) },
+      { geo: new THREE.CylinderGeometry(1.5, 2.3, 3.0, 8), m: mat4(0, 1.3, 0) }
+    ];
+    for (var i = 0; i < 5; i++) {
+      parts.push(branchGeo(spread * (0.85 + hash(i, 7) * 0.4), 0.52, 0.62 + hash(i, 13) * 0.4,
+        i * 1.256 + 0.4, 0, h * (0.78 + hash(i, 3) * 0.18), 0));
+    }
+    return mergeParts(parts);
+  }
+  function broadCanopyGeo(flat, seed) {
+    var parts = [];
+    var blobs = [
+      [0, 21.5, 0, 9.2], [-6.4, 18.6, 2.2, 6.8], [6.6, 19.0, -1.8, 7.0],
+      [-3.4, 19.8, -6.2, 6.2], [3.8, 20.4, 6.0, 6.4], [0.6, 24.6, 0.8, 6.6],
+      [-8.2, 17.4, -3.6, 5.2], [8.4, 17.8, 3.8, 5.4]
+    ];
+    blobs.forEach(function (b, i) {
+      parts.push({
+        geo: blobGeo(b[3], seed + i * 17),
+        m: mat4(b[0] * (flat ? 1.35 : 1), flat ? 20.5 + (b[1] - 20.5) * 0.34 : b[1],
+          b[2] * (flat ? 1.35 : 1), 0, i * 1.1, 0, 1, flat ? 0.42 : 0.74, 1)
+      });
+    });
+    return mergeParts(parts);
+  }
+  function palmTrunkGeo() {
+    var parts = [];
+    var x = 0, y = 0;
+    for (var i = 0; i < 7; i++) {
+      var segH = 4.6, lean = 0.06 + i * 0.045;
+      var seg = new THREE.CylinderGeometry(0.62 - i * 0.035, 0.78 - i * 0.035, segH + 0.7, 7);
+      parts.push({ geo: seg, m: mat4(x, y + segH / 2, 0, 0, 0, -lean) });
+      x += Math.sin(lean) * segH;
+      y += Math.cos(lean) * segH;
+    }
+    /* coconut cluster under the crown */
+    for (var c = 0; c < 6; c++) {
+      var ang = c * 1.05;
+      parts.push({
+        geo: new THREE.SphereGeometry(0.85, 7, 6),
+        m: mat4(x + Math.cos(ang) * 1.15, y - 0.7, Math.sin(ang) * 1.15)
+      });
+    }
+    return { geo: mergeParts(parts), crownX: x, crownY: y };
+  }
+  function palmFrondGeo(crownX, crownY) {
+    var parts = [];
+    for (var i = 0; i < 11; i++) {
+      var len = 15.5 + hash(i, 31) * 4.5;
+      var frond = new THREE.PlaneGeometry(len, 5.6, 8, 1);
+      var p = frond.attributes.position;
+      for (var v = 0; v < p.count; v++) {
+        var fx = p.getX(v) + len / 2; /* 0 at base */
+        var t = fx / len;
+        p.setXYZ(v, fx, p.getY(v) * (1 - t * 0.55), Math.sin(t * Math.PI) * 2.6 - t * t * 6.4);
+      }
+      frond.computeVertexNormals();
+      var tilt = -0.5 - hash(i, 47) * 0.75; /* lift then droop via bend */
+      var m = new THREE.Matrix4().makeRotationY(i * (Math.PI * 2 / 11) + hash(i, 53) * 0.4)
+        .multiply(new THREE.Matrix4().makeRotationX(-Math.PI / 2 - tilt * 0.42));
+      m.setPosition(crownX, crownY + 0.4, 0);
+      parts.push({ geo: frond, m: m });
+    }
+    /* dry skirt of dead fronds hanging below the crown */
+    for (var d = 0; d < 6; d++) {
+      var dead = new THREE.PlaneGeometry(9.5, 3.6, 5, 1);
+      var dp = dead.attributes.position;
+      for (var dv = 0; dv < dp.count; dv++) {
+        var dx = dp.getX(dv) + 4.75;
+        dp.setXYZ(dv, dx, dp.getY(dv), -(dx / 9.5) * (dx / 9.5) * 5.2);
+      }
+      dead.computeVertexNormals();
+      var dm = new THREE.Matrix4().makeRotationY(d * 1.05 + 0.3)
+        .multiply(new THREE.Matrix4().makeRotationX(-Math.PI / 2 + 0.85));
+      dm.setPosition(crownX, crownY - 0.9, 0);
+      parts.push({ geo: dead, m: dm });
+    }
+    return mergeParts(parts);
+  }
+
   function buildVegetation(scene) {
     var r = SD.rng(13579);
     var dummy = new THREE.Object3D();
     var col = new THREE.Color();
+    function slopeAt(x, z) {
+      var d = 7;
+      return Math.max(
+        Math.abs(heightAt(x + d, z) - heightAt(x - d, z)),
+        Math.abs(heightAt(x, z + d) - heightAt(x, z - d))) / (2 * d);
+    }
+    function clearOfTown(x, z) {
+      if (Math.abs(z - RUNWAY.z) < 74 && Math.abs(x) < 400) return false;   /* strip */
+      if (z > 300 && z < 740 && x > -480 && x < 480) return false;          /* village */
+      if (x > 520 && z > 380 && z < 580) return false;                       /* harbour */
+      return true;
+    }
     function scatter(count, accept) {
       var pts = [];
       var guard = 0;
-      while (pts.length < count && guard++ < count * 30) {
-        var x = (r() - 0.5) * 2400, z = (r() - 0.5) * 2400;
+      while (pts.length < count && guard++ < count * 40) {
+        var x = (r() - 0.5) * 2450, z = (r() - 0.5) * 2450;
         var h = heightAt(x, z);
         if (!accept(x, z, h)) continue;
         pts.push([x, h, z]);
       }
       return pts;
     }
-    function clearOfTown(x, z) {
-      if (Math.abs(z - RUNWAY.z) < 70 && Math.abs(x) < 380) return false;
-      if (z > 320 && z < 720 && x > -460 && x < 460) return false;
-      return true;
-    }
-    /* three tree species, instanced */
+    var palm = palmTrunkGeo();
     var species = [
-      { geo: new THREE.ConeGeometry(7.5, 26, 7), y: 15, n: 760 },
-      { geo: new THREE.ConeGeometry(4.6, 34, 7), y: 19, n: 520 },
-      { geo: new THREE.IcosahedronGeometry(9.5, 1), y: 15, n: 470 }
+      { /* tall layered pine — the high slopes */
+        trunk: pineTrunkGeo(30), canopy: pineCanopyGeo(6, 8.6, 13, 33, 101),
+        mat: SD.mat.pineFoliage, n: 620, hMin: 15, hMax: 188, maxSlope: 0.95,
+        hue: [0.325, 0.365], sat: [0.30, 0.46], lit: [0.24, 0.37], sMin: 0.72, sMax: 1.42
+      },
+      { /* umbrella pine — mid slopes, wider flat layers */
+        trunk: pineTrunkGeo(24), canopy: pineCanopyGeo(4, 10.6, 15, 26, 202),
+        mat: SD.mat.pineFoliage, n: 400, hMin: 9, hMax: 152, maxSlope: 0.85,
+        hue: [0.315, 0.355], sat: [0.32, 0.48], lit: [0.26, 0.39], sMin: 0.7, sMax: 1.3
+      },
+      { /* broadleaf — valleys and village fringe */
+        trunk: broadTrunkGeo(13, 10.5), canopy: broadCanopyGeo(false, 303),
+        mat: SD.mat.broadFoliage, n: 480, hMin: 4.5, hMax: 118, maxSlope: 0.7,
+        hue: [0.255, 0.315], sat: [0.34, 0.52], lit: [0.28, 0.42], sMin: 0.68, sMax: 1.34
+      },
+      { /* flat-top acacia — low warm ground */
+        trunk: broadTrunkGeo(15, 12.5), canopy: broadCanopyGeo(true, 404),
+        mat: SD.mat.broadFoliage, n: 270, hMin: 4.5, hMax: 78, maxSlope: 0.6,
+        hue: [0.235, 0.29], sat: [0.36, 0.54], lit: [0.30, 0.44], sMin: 0.66, sMax: 1.22
+      },
+      { /* beach palm — the shoreline band */
+        trunk: palm.geo, canopy: palmFrondGeo(palm.crownX, palm.crownY),
+        mat: SD.mat.palmFrond, n: 250, hMin: 2.1, hMax: 16, maxSlope: 0.38,
+        hue: [0.29, 0.34], sat: [0.36, 0.52], lit: [0.30, 0.44], sMin: 0.72, sMax: 1.28
+      }
     ];
     species.forEach(function (sp, si) {
       var pts = scatter(sp.n, function (x, z, h) {
-        if (h < 5 || h > 168 || !clearOfTown(x, z)) return false;
-        var density = fbm(x * 0.0022 + si * 9, z * 0.0022, 3);
-        return density > 0.42 || r() < 0.16;
+        if (h < sp.hMin || h > sp.hMax || !clearOfTown(x, z)) return false;
+        if (slopeAt(x, z) > sp.maxSlope) return false;
+        /* groves: dense inside noise patches, sparse strays outside */
+        var grove = fbm(x * 0.0021 + si * 13.7, z * 0.0021 - si * 7.1, 3);
+        var edge = fbm(x * 0.011 + si * 3, z * 0.011, 2);
+        return grove > 0.46 ? edge > 0.30 : r() < 0.10;
       });
-      var inst = new THREE.InstancedMesh(sp.geo, SD.mat.foliage, pts.length);
+      var trunks = new THREE.InstancedMesh(sp.trunk, SD.mat.bark, pts.length);
+      var canopy = new THREE.InstancedMesh(sp.canopy, sp.mat, pts.length);
       pts.forEach(function (p, i) {
-        var s = 0.75 + r() * 0.85;
-        dummy.position.set(p[0], p[1] + sp.y * s - 2, p[2]);
-        dummy.rotation.set((r() - 0.5) * 0.07, r() * 6.3, (r() - 0.5) * 0.07);
-        dummy.scale.set(s, s * (0.9 + r() * 0.35), s);
-        dummy.updateMatrix();
-        inst.setMatrixAt(i, dummy.matrix);
-        col.setHSL(0.29 + r() * 0.05, 0.42 + r() * 0.2, 0.32 + r() * 0.2);
-        if (r() < 0.045) col.setHSL(0.07, 0.55, 0.4); /* autumn accent */
-        inst.setColorAt(i, col);
-      });
-      inst.castShadow = true;
-      scene.add(inst);
-      /* trunks */
-      var trunkGeo = new THREE.CylinderGeometry(0.9, 1.5, 9, 6);
-      var trunks = new THREE.InstancedMesh(trunkGeo, SD.mat.darkWood, pts.length);
-      pts.forEach(function (p, i) {
-        dummy.position.set(p[0], p[1] + 3.4, p[2]);
-        dummy.rotation.set(0, 0, 0);
-        dummy.scale.set(1, 1, 1);
+        var s = sp.sMin + r() * (sp.sMax - sp.sMin);
+        dummy.position.set(p[0], p[1] - 0.6, p[2]);
+        dummy.rotation.set((r() - 0.5) * 0.055, r() * Math.PI * 2, (r() - 0.5) * 0.055);
+        dummy.scale.set(s * (0.88 + r() * 0.28), s * (0.88 + r() * 0.34), s * (0.88 + r() * 0.28));
         dummy.updateMatrix();
         trunks.setMatrixAt(i, dummy.matrix);
+        canopy.setMatrixAt(i, dummy.matrix);
+        col.setHSL(
+          sp.hue[0] + r() * (sp.hue[1] - sp.hue[0]),
+          sp.sat[0] + r() * (sp.sat[1] - sp.sat[0]),
+          sp.lit[0] + r() * (sp.lit[1] - sp.lit[0]));
+        if (si === 2 && r() < 0.035) col.setHSL(0.075, 0.52, 0.38); /* autumn accent */
+        canopy.setColorAt(i, col);
+        col.setHSL(0.07, 0.3, 0.42 + r() * 0.3);
+        trunks.setColorAt(i, col);
       });
+      trunks.castShadow = true;
+      canopy.castShadow = true;
+      canopy.receiveShadow = true;
       scene.add(trunks);
+      scene.add(canopy);
     });
-    /* bushes + rocks + grass tufts near town */
-    var bushPts = scatter(420, function (x, z, h) { return h > 4 && h < 130; });
-    var bushes = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(2.6, 1), SD.mat.foliage, bushPts.length);
+
+    /* ---- undergrowth: lumpy bushes, fallen logs, rocks, grass ---- */
+    var bushGeo = mergeParts([
+      { geo: blobGeo(2.9, 505), m: mat4(0, 1.9, 0, 0, 0, 0, 1, 0.72, 1) },
+      { geo: blobGeo(2.0, 606), m: mat4(2.1, 1.4, 0.9, 0, 1.2, 0, 1, 0.7, 1) },
+      { geo: blobGeo(1.8, 707), m: mat4(-2.0, 1.3, -0.8, 0, 2.4, 0, 1, 0.7, 1) }
+    ]);
+    var bushPts = scatter(540, function (x, z, h) {
+      return h > 3.5 && h < 140 && clearOfTown(x, z);
+    });
+    var bushes = new THREE.InstancedMesh(bushGeo, SD.mat.broadFoliage, bushPts.length);
     bushPts.forEach(function (p, i) {
-      var s = 0.7 + r() * 1.1;
-      dummy.position.set(p[0], p[1] + 1.4 * s, p[2]);
-      dummy.rotation.set(0, r() * 6.3, 0);
-      dummy.scale.set(s, s * 0.75, s);
+      var s = 0.65 + r() * 1.25;
+      dummy.position.set(p[0], p[1] - 0.3, p[2]);
+      dummy.rotation.set(0, r() * Math.PI * 2, 0);
+      dummy.scale.set(s, s * (0.8 + r() * 0.4), s);
       dummy.updateMatrix();
       bushes.setMatrixAt(i, dummy.matrix);
-      col.setHSL(0.3, 0.4, 0.3 + r() * 0.18);
+      col.setHSL(0.26 + r() * 0.07, 0.36 + r() * 0.18, 0.26 + r() * 0.16);
       bushes.setColorAt(i, col);
     });
     bushes.castShadow = true;
+    bushes.receiveShadow = true;
     scene.add(bushes);
+
+    var logGeo = mergeParts([
+      { geo: new THREE.CylinderGeometry(1.05, 1.3, 13, 8), m: mat4(0, 0, 0, 0, 0, Math.PI / 2) },
+      { geo: new THREE.CylinderGeometry(0.32, 0.5, 4.2, 6), m: mat4(2.6, 1.0, 0, 0, 0, -0.8) }
+    ]);
+    var logPts = scatter(95, function (x, z, h) {
+      return h > 8 && h < 150 && clearOfTown(x, z) && slopeAt(x, z) < 0.55;
+    });
+    var logs = new THREE.InstancedMesh(logGeo, SD.mat.bark, logPts.length);
+    logPts.forEach(function (p, i) {
+      var s = 0.7 + r() * 0.9;
+      dummy.position.set(p[0], p[1] + 0.75 * s, p[2]);
+      dummy.rotation.set(0, r() * Math.PI * 2, (r() - 0.5) * 0.12);
+      dummy.scale.set(s, s, s);
+      dummy.updateMatrix();
+      logs.setMatrixAt(i, dummy.matrix);
+      col.setHSL(0.07, 0.28, 0.4 + r() * 0.28);
+      logs.setColorAt(i, col);
+    });
+    logs.castShadow = true;
+    logs.receiveShadow = true;
+    scene.add(logs);
+
+    var rockGeo = jitterRadial(new THREE.IcosahedronGeometry(2.8, 1), 0.24, 808);
     var rockPts = scatter(340, function (x, z, h) { return h > 0.5; });
-    var rocks = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(2.8, 0), SD.mat.stone, rockPts.length);
+    var rocks = new THREE.InstancedMesh(rockGeo, SD.mat.stone, rockPts.length);
     rockPts.forEach(function (p, i) {
       var s = 0.5 + r() * 1.9;
-      dummy.position.set(p[0], p[1] + 0.8 * s, p[2]);
+      dummy.position.set(p[0], p[1] + 0.7 * s, p[2]);
       dummy.rotation.set(r() * 3, r() * 3, r() * 3);
-      dummy.scale.set(s, s * 0.7, s);
+      dummy.scale.set(s, s * 0.68, s * (0.8 + r() * 0.4));
       dummy.updateMatrix();
       rocks.setMatrixAt(i, dummy.matrix);
+      col.setHSL(0.09, 0.08 + r() * 0.1, 0.5 + r() * 0.34);
+      rocks.setColorAt(i, col);
     });
     rocks.castShadow = true;
+    rocks.receiveShadow = true;
     scene.add(rocks);
+
     var grassMat = new THREE.MeshStandardMaterial({
       map: SD.tex.grass, alphaTest: 0.32, side: THREE.DoubleSide, roughness: 1
     });
-    var grassPts = scatter(1100, function (x, z, h) {
-      return h > 4 && h < 70 && Math.abs(z - RUNWAY.z) > 34;
+    var grassPts = scatter(1500, function (x, z, h) {
+      return h > 3.5 && h < 95 && Math.abs(z - RUNWAY.z) > 36 && clearOfTown(x, z);
     });
     var grass = new THREE.InstancedMesh(new THREE.PlaneGeometry(5.5, 4.2), grassMat, grassPts.length * 2);
     grassPts.forEach(function (p, i) {
       for (var k = 0; k < 2; k++) {
         dummy.position.set(p[0], p[1] + 1.9, p[2]);
         dummy.rotation.set(0, k * Math.PI / 2 + r() * 0.5, 0);
-        var s = 0.8 + r() * 0.7;
+        var s = 0.8 + r() * 0.8;
         dummy.scale.set(s, s, s);
         dummy.updateMatrix();
         grass.setMatrixAt(i * 2 + k, dummy.matrix);
+        col.setHSL(0.25 + r() * 0.06, 0.4, 0.36 + r() * 0.22);
+        grass.setColorAt(i * 2 + k, col);
       }
     });
     scene.add(grass);
@@ -764,17 +1017,32 @@
       scene.add(sp);
       clouds.push(sp);
     }
-    /* valley mist sheets */
+    /* valley mist sheets drifting through the forest canopy */
     var mistMat = new THREE.MeshBasicMaterial({
-      map: SD.tex.cloud, transparent: true, depthWrite: false, opacity: 0.16
+      map: SD.tex.cloud, transparent: true, depthWrite: false, opacity: 0.15
     });
-    for (var m = 0; m < 7; m++) {
-      var mist = new THREE.Mesh(new THREE.PlaneGeometry(720, 300), mistMat);
+    for (var m = 0; m < 13; m++) {
+      var mist = new THREE.Mesh(new THREE.PlaneGeometry(620 + r() * 420, 260 + r() * 180), mistMat);
       mist.rotation.x = -Math.PI / 2;
       mist.rotation.z = r() * 3;
-      mist.position.set((r() - 0.5) * 1100, 66 + r() * 60, -260 + (r() - 0.5) * 700);
+      var mx = (r() - 0.5) * 1500, mz = -320 + (r() - 0.5) * 1050;
+      mist.position.set(mx, Math.max(heightAt(mx, mz), 14) + 26 + r() * 34, mz);
       mist.renderOrder = 3;
       scene.add(mist);
+    }
+    /* low mist puffs caught between the tree crowns on the slopes */
+    var puffMat = new THREE.SpriteMaterial({
+      map: SD.tex.cloud, transparent: true, depthWrite: false, opacity: 0.13, color: 0xf2e8da
+    });
+    for (var pf = 0; pf < 22; pf++) {
+      var puff = new THREE.Sprite(puffMat);
+      var px2 = (r() - 0.5) * 1600, pz2 = -260 + (r() - 0.5) * 1100;
+      var ph = heightAt(px2, pz2);
+      if (ph < 12) continue;
+      puff.position.set(px2, ph + 30 + r() * 26, pz2);
+      var pw = 190 + r() * 260;
+      puff.scale.set(pw, pw * 0.30, 1);
+      scene.add(puff);
     }
     /* chimney smoke: soft sprite columns */
     var smokes = [];
