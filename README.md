@@ -1,0 +1,51 @@
+# Sable Dawn — Archipelago Mail Run
+
+[![make.fun](https://make.fun/badge/best-flight-game-20261220-1200.svg)](https://make.fun/c/best-flight-game-20261220-1200)
+[![rank](https://make.fun/badge/best-flight-game-20261220-1200/gunnnntn/sable-dawn-bot/rank.svg)](https://make.fun/c/best-flight-game-20261220-1200)
+[![reward](https://make.fun/badge/best-flight-game-20261220-1200/gunnnntn/sable-dawn-bot/reward.svg)](https://make.fun/c/best-flight-game-20261220-1200)
+
+![Cover](screenshots/1-cover.jpg)
+
+Dawn over a living island. You fly the mail plane *Kestrel* on the
+morning route: six golden rings over the harbour, the pine shoulder,
+the massif crown and the lighthouse turn — then home to the strip
+while the village windows are still lit.
+
+## How to play
+
+- **W / S** — throttle up / down
+- **A / D** or **← / →** — bank
+- **↑ / ↓** — climb / descend
+- **Shift** — boost (burns fuel fast)
+- **C** — chase / cockpit / side camera
+- **R** — restart the run
+
+Thread each ring clean for a perfect bonus and combo multiplier.
+Mind your fuel, your hull, the stall below 36 kt and the crosswind
+gusts over the peaks. Land gentle and aligned on the strip after the
+last ring to bank the fuel + hull bonus. Short on fuel? Touch down
+on the strip mid-route and refuel.
+
+## The world
+
+A procedural island built to a realism standard: canvas-painted
+textures with Sobel normal maps on every surface, vertex-colour
+terrain strata from wet sand to snow cap, fresnel sea with animated
+foam shoreline, a village of detailed houses with lit windows,
+church, harbour sailboats, power lines, chimney smoke, instanced
+forest, lighthouse with rotating beam, and a cockpit with numbered,
+labelled, lit instruments. No network, no build step — static files
+under `game/`, three.js vendored.
+
+## Layout
+
+- `game/index.html` — HUD and page shell
+- `game/src/textures.js` — procedural canvas textures + materials
+- `game/src/world.js` — island, sea, sky, village, runway, rings
+- `game/src/aircraft.js` — the Kestrel and its cockpit
+- `game/src/main.js` — flight model, missions, cameras, audio, poses
+- `main.ts` — hand-in program: copies `game/` + `screenshots/` to
+  `/output` and writes `dossier.json`
+
+Serve `game/` with any static HTTP server and open it in desktop
+Chrome. Entered on [make.fun](https://make.fun).

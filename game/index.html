@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sable Dawn — Archipelago Mail</title>
+<style>
+  html, body { margin:0; padding:0; height:100%; overflow:hidden; background:#1a2733;
+    font-family: system-ui, "Segoe UI", Roboto, sans-serif; color:#f2ecdc; }
+  #scene { position:fixed; inset:0; }
+  canvas { display:block; }
+  .vignette { position:fixed; inset:0; pointer-events:none; z-index:5;
+    background: radial-gradient(ellipse at center, transparent 58%, rgba(2,10,20,.42) 100%),
+                linear-gradient(180deg, rgba(255,190,120,.06), transparent 30%, rgba(10,40,60,.10)); }
+  .panel { position:fixed; z-index:10; background:rgba(6,24,42,.62);
+    border:1px solid rgba(255,214,150,.35); border-radius:12px;
+    padding:10px 14px; backdrop-filter: blur(3px); }
+  #mission { top:16px; left:16px; max-width:340px; }
+  #mission h1 { margin:0 0 2px; font-size:21px; letter-spacing:.14em; color:#ffd98a; }
+  #mission .sub { font-size:12px; letter-spacing:.22em; color:#bcd2e2; text-transform:uppercase; }
+  #missionText { margin-top:8px; font-size:15px; line-height:1.35; }
+  #ringDots { margin-top:7px; font-size:15px; letter-spacing:4px; color:#ffd98a; }
+  #scoreBox { top:16px; right:16px; text-align:right; min-width:168px; }
+  #scoreBox .big { font-size:30px; font-weight:700; color:#ffd98a; line-height:1; }
+  #scoreBox .lbl { font-size:11px; letter-spacing:.24em; color:#bcd2e2; text-transform:uppercase; }
+  #combo { font-size:16px; font-weight:700; color:#ffb066; min-height:20px; }
+  #flightBox { left:16px; bottom:16px; min-width:250px; }
+  #flightBox .row { display:flex; justify-content:space-between; gap:18px; font-size:15px; margin:2px 0; }
+  #flightBox .k { color:#bcd2e2; letter-spacing:.14em; font-size:12px; text-transform:uppercase; padding-top:3px; }
+  #flightBox .v { font-weight:700; font-variant-numeric: tabular-nums; }
+  #compass { margin-top:7px; height:22px; overflow:hidden; position:relative;
+    border-top:1px solid rgba(255,214,150,.35); }
+  #compassStrip { position:absolute; top:2px; left:50%; white-space:nowrap;
+    font-size:13px; letter-spacing:6px; color:#e8e2ce; transform:translateX(-50%); }
+  #compass::after { content:""; position:absolute; left:50%; top:0; width:2px; height:9px;
+    background:#ffd98a; transform:translateX(-50%); }
+  #statusBox { right:16px; bottom:16px; width:218px; }
+  .bar { margin:7px 0; }
+  .bar .lbl { display:flex; justify-content:space-between; font-size:11px;
+    letter-spacing:.2em; text-transform:uppercase; color:#bcd2e2; margin-bottom:3px; }
+  .bar .track { height:10px; border-radius:5px; background:rgba(255,255,255,.14); overflow:hidden; }
+  .bar .fill { height:100%; border-radius:5px; transition:width .18s linear; }
+  #fuelFill { background:linear-gradient(90deg,#c46a34,#ffb066); }
+  #hullFill { background:linear-gradient(90deg,#3d7a52,#7fc98a); }
+  #thrFill { background:linear-gradient(90deg,#35648f,#8fc4e8); }
+  #banner { position:fixed; z-index:12; top:19%; left:50%; transform:translateX(-50%);
+    font-size:34px; font-weight:800; letter-spacing:.1em; color:#ffd98a;
+    text-shadow:0 2px 14px rgba(0,0,0,.65); opacity:0; transition:opacity .25s; pointer-events:none;
+    text-align:center; white-space:nowrap; }
+  #banner small { display:block; font-size:16px; letter-spacing:.24em; color:#f2ecdc; margin-top:4px; }
+  #reticle { position:fixed; z-index:9; left:50%; top:50%; width:46px; height:46px;
+    transform:translate(-50%,-50%); pointer-events:none; opacity:.85; }
+  #reticle::before, #reticle::after { content:""; position:absolute; background:rgba(255,217,138,.9); }
+  #reticle::before { left:50%; top:0; width:2px; height:100%; transform:translateX(-50%);
+    clip-path: polygon(0 0,100% 0,100% 32%,0 32%,0 68%,100% 68%,100% 100%,0 100%); }
+  #reticle::after { top:50%; left:0; height:2px; width:100%; transform:translateY(-50%);
+    clip-path: polygon(0 0,32% 0,32% 100%,0 100%,68% 0,100% 0,100% 100%,68% 100%); }
+  #ringArrow { position:fixed; z-index:9; left:50%; top:50%; width:0; height:0; pointer-events:none; }
+  #ringArrow .tri { position:absolute; left:-11px; top:-118px; width:0; height:0;
+    border-left:11px solid transparent; border-right:11px solid transparent;
+    border-bottom:20px solid rgba(255,184,62,.95);
+    filter: drop-shadow(0 2px 5px rgba(0,0,0,.6)); }
+  #help { position:fixed; z-index:10; bottom:16px; left:50%; transform:translateX(-50%);
+    font-size:12.5px; letter-spacing:.06em; color:#d8e4ee; background:rgba(6,24,42,.5);
+    border-radius:9px; padding:6px 14px; white-space:nowrap; }
+  #help b { color:#ffd98a; }
+  #overlay { position:fixed; inset:0; z-index:20; display:flex; align-items:center; justify-content:center;
+    background:radial-gradient(ellipse at 50% 42%, rgba(20,38,58,.28), rgba(6,16,28,.78)); }
+  #card { max-width:560px; margin:20px; text-align:center; background:rgba(8,26,44,.82);
+    border:1px solid rgba(255,214,150,.45); border-radius:18px; padding:34px 42px 30px; }
+  #card h1 { margin:0; font-size:44px; letter-spacing:.16em; color:#ffd98a; }
+  #card h2 { margin:4px 0 14px; font-size:15px; letter-spacing:.34em; color:#bcd2e2; font-weight:600; }
+  #card p { font-size:16px; line-height:1.55; margin:10px 0; }
+  #card .keys { font-size:14px; color:#d8e4ee; line-height:1.9; }
+  #card .keys b { color:#ffd98a; background:rgba(255,255,255,.09); border-radius:5px; padding:1px 8px; }
+  #startBtn { margin-top:18px; font-size:19px; font-weight:700; letter-spacing:.12em;
+    color:#23160a; background:linear-gradient(180deg,#ffd98a,#f0a856); border:0; border-radius:12px;
+    padding:14px 44px; cursor:pointer; box-shadow:0 6px 22px rgba(0,0,0,.45); }
+  #startBtn:hover { filter:brightness(1.07); }
+  #warn { position:fixed; z-index:11; top:16px; left:50%; transform:translateX(-50%);
+    font-size:17px; font-weight:800; letter-spacing:.2em; color:#ff9a7a;
+    text-shadow:0 2px 10px rgba(0,0,0,.7); opacity:0; transition:opacity .2s; pointer-events:none; }
+</style>
+</head>
+<body>
+<div id="scene"></div>
+<div class="vignette"></div>
+
+<div class="panel" id="mission">
+  <h1>SABLE DAWN</h1>
+  <div class="sub">Archipelago Mail Run</div>
+  <div id="missionText">Thread the golden rings, then land on the strip.</div>
+  <div id="ringDots">○ ○ ○ ○ ○ ○</div>
+</div>
+
+<div class="panel" id="scoreBox">
+  <div class="lbl">Score</div>
+  <div class="big" id="score">0</div>
+  <div id="combo"></div>
+  <div class="lbl" id="clock">Dawn 05:40</div>
+</div>
+
+<div class="panel" id="flightBox">
+  <div class="row"><span class="k">Altitude</span><span class="v" id="alt">0 ft</span></div>
+  <div class="row"><span class="k">Airspeed</span><span class="v" id="speed">0 kt</span></div>
+  <div class="row"><span class="k">Heading</span><span class="v" id="heading">000°</span></div>
+  <div class="row"><span class="k">Next ring</span><span class="v" id="ringDist">— m</span></div>
+  <div id="compass"><div id="compassStrip"></div></div>
+</div>
+
+<div class="panel" id="statusBox">
+  <div class="bar"><div class="lbl"><span>Fuel</span><span id="fuelVal">100%</span></div>
+    <div class="track"><div class="fill" id="fuelFill" style="width:100%"></div></div></div>
+  <div class="bar"><div class="lbl"><span>Hull</span><span id="hullVal">100%</span></div>
+    <div class="track"><div class="fill" id="hullFill" style="width:100%"></div></div></div>
+  <div class="bar"><div class="lbl"><span>Throttle</span><span id="thrVal">0%</span></div>
+    <div class="track"><div class="fill" id="thrFill" style="width:0%"></div></div></div>
+</div>
+
+<div id="reticle"></div>
+<div id="ringArrow"><div class="tri"></div></div>
+<div id="banner"></div>
+<div id="warn">STALL</div>
+<div id="help"><b>W/S</b> throttle &nbsp; <b>←→↑↓</b> / <b>A D</b> steer &nbsp; <b>Shift</b> boost &nbsp; <b>C</b> camera &nbsp; <b>R</b> restart</div>
+
+<div id="overlay">
+  <div id="card">
+    <h1>SABLE DAWN</h1>
+    <h2>ARCHIPELAGO MAIL RUN</h2>
+    <p>Dawn over the island. The mail sacks are loaded, the village windows
+       are lit, and six golden rings mark the morning route over the
+       harbour, the pine shoulder and the high peaks.</p>
+    <p>Thread every ring clean, mind your fuel and the crosswind, then
+       bring her home to the strip by the lighthouse.</p>
+    <div class="keys">
+      <b>W</b>/<b>S</b> throttle &nbsp; <b>A</b>/<b>D</b> or <b>←</b>/<b>→</b> bank &nbsp;
+      <b>↑</b>/<b>↓</b> pitch<br>
+      <b>Shift</b> boost &nbsp; <b>C</b> chase / cockpit / side &nbsp; <b>R</b> restart
+    </div>
+    <button id="startBtn">TAKE OFF</button>
+  </div>
+</div>
+
+<script src="vendor/three.min.js"></script>
+<script src="src/textures.js"></script>
+<script src="src/world.js"></script>
+<script src="src/aircraft.js"></script>
+<script src="src/main.js"></script>
+</body>
+</html>
