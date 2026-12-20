@@ -38,10 +38,52 @@
     return t * t * (3 - 2 * t);
   }
 
-  var RUNWAY = { x: 0, z: 560, len: 720, wid: 58, h: 7 };
+  /* v6: playable map AREA is 5x v5. Zone anchors move apart by
+     sqrt(5)=2.236 while intra-zone layout is preserved: mapPoint is a
+     smooth anchor deformation, so buildings/houses keep their local
+     spacing and only the countryside between zones stretches. */
+  var WORLD_SCALE = Math.sqrt(5);
+  SD.WORLD_SCALE = WORLD_SCALE;
+  SD.WORLD_EXTENT = 5800;
+  /* [x, z] or [x, z, anchorX, anchorZ]: sub-anchors share their zone
+     anchor displacement so airport/beach/port furniture keeps its exact
+     offset from its zone centre instead of drifting toward a neighbour. */
+  var ZONE_ANCHORS = [
+    [330, 330], [-40, 430], [0, 560], [690, 640], [-140, 724],
+    [0, 95], [-306, 128], [150, -150], [560, -520], [790, -90],
+    [-620, 520], [580, 380], [-60, 85], [1080, 620], [-1020, 780],
+    [-700, 600], [-430, -360], [520, -300],
+    [238, 492, 0, 560], [318, 470, 0, 560], [-352, 492, 0, 560],
+    [-470, 716, -140, 724], [205, 716, -140, 724],
+    [490, 742, 690, 640], [890, 742, 690, 640],
+    [210, 292, 330, 330], [478, 452, 330, 330],
+    [-380, 396, -40, 430], [300, 464, -40, 430]
+  ];
+  function mapPoint(x, z) {
+    var dx = 0, dz = 0, wsum = 0, near = 1e9;
+    for (var i = 0; i < ZONE_ANCHORS.length; i++) {
+      var a = ZONE_ANCHORS[i];
+      var ddx = x - a[0], ddz = z - a[1], d2 = ddx * ddx + ddz * ddz;
+      near = Math.min(near, Math.sqrt(d2));
+      var w = 1 / (d2 + 700);
+      dx += (WORLD_SCALE - 1) * (a.length > 2 ? a[2] : a[0]) * w;
+      dz += (WORLD_SCALE - 1) * (a.length > 2 ? a[3] : a[1]) * w;
+      wsum += w;
+    }
+    dx /= wsum; dz /= wsum;
+    var t = Math.max(0, Math.min(1, (near - 340) / 560));
+    t = t * t * (3 - 2 * t); /* far countryside: pure radial 5x-area scale */
+    return [x + dx * (1 - t) + (WORLD_SCALE - 1) * x * t,
+            z + dz * (1 - t) + (WORLD_SCALE - 1) * z * t];
+  }
+  SD.mapPoint = mapPoint;
+  var sceneRef = null;
+
+  var RUNWAY = { x: 0, z: 1252, len: 720, wid: 58, h: 7 };
   SD.RUNWAY = RUNWAY;
 
-  function rawHeight(x, z) {
+  function rawHeight(wx, wz) {
+    var x = wx / WORLD_SCALE, z = wz / WORLD_SCALE;
     var d = Math.sqrt(x * x + z * z);
     var island = smooth(1250, 620, d);
     var h = -26 + island * 34;
@@ -70,7 +112,7 @@
     var rx = Math.abs(x - RUNWAY.x), rz = Math.abs(z - RUNWAY.z);
     var flatR = smooth(480, 360, rx) * smooth(165, 80, rz);
     h = h * (1 - flatR) + RUNWAY.h * flatR;
-    var vx = Math.abs(x + 40), vz = Math.abs(z - 415);
+    var vx = Math.abs(x + 89), vz = Math.abs(z - 928);
     var flatV = smooth(430, 300, vx) * smooth(130, 70, vz);
     h = h * (1 - flatV * 0.85) + 11 * flatV * 0.85;
     return h;
@@ -87,7 +129,7 @@
       sunCol: { value: new THREE.Color(sunset ? 0xffb066 : 0xfff2d8) }
     };
     var sky = new THREE.Mesh(
-      new THREE.SphereGeometry(4300, 32, 18),
+      new THREE.SphereGeometry(9800, 32, 18),
       new THREE.ShaderMaterial({
         side: THREE.BackSide, depthWrite: false, fog: false,
         uniforms: uniforms,
@@ -126,7 +168,7 @@
   };
 
   function buildTerrain(scene) {
-    var SIZE = 2700, SEG = 150;
+    var SIZE = 6040, SEG = 180;
     var geo = new THREE.PlaneGeometry(SIZE, SIZE, SEG, SEG);
     geo.rotateX(-Math.PI / 2);
     var pos = geo.attributes.position;
@@ -166,9 +208,9 @@
     var mat = SD.mat.ground.clone();
     mat.vertexColors = true;
     mat.map = SD.mat.ground.map.clone();
-    mat.map.repeat.set(90, 90);
+    mat.map.repeat.set(202, 202);
     mat.normalMap = SD.mat.ground.normalMap.clone();
-    mat.normalMap.repeat.set(90, 90);
+    mat.normalMap.repeat.set(202, 202);
     mat.normalScale = new THREE.Vector2(0.32, 0.32);
     var mesh = new THREE.Mesh(geo, mat);
     mesh.receiveShadow = true;
@@ -178,7 +220,7 @@
 
   /* ---------- sea ---------- */
   function buildSea(scene) {
-    var geo = new THREE.PlaneGeometry(8600, 8600, 72, 72);
+    var geo = new THREE.PlaneGeometry(15000, 15000, 72, 72);
     geo.rotateX(-Math.PI / 2);
     var pos = geo.attributes.position;
     var colors = new Float32Array(pos.count * 3);
@@ -197,14 +239,14 @@
       normalMap: SD.tex.waterNormal, normalScale: new THREE.Vector2(0.55, 0.55),
       transparent: true, opacity: 0.97
     });
-    mat.normalMap.repeat.set(90, 90);
+    mat.normalMap.repeat.set(180, 180);
     mat.onBeforeCompile = function (sh) {
       sh.fragmentShader = sh.fragmentShader.replace(
         '#include <emissivemap_fragment>',
         ['#include <emissivemap_fragment>',
          'vec3 Vv = normalize(vViewPosition);',
          'float fres = pow(1.0 - abs(Vv.y), 3.0);',
-         'float distFade = smoothstep(2600.0, 900.0, length(vViewPosition));',
+         'float distFade = smoothstep(5600.0, 1800.0, length(vViewPosition));',
          'totalEmissiveRadiance += vec3(0.45, 0.58, 0.68) * fres * 0.35 * distFade;'
         ].join('\n'));
     };
@@ -223,7 +265,7 @@
       var pts = [];
       for (var a = 0; a <= 128; a++) {
         var ang = a / 128 * Math.PI * 2;
-        var lo = 200, hi = 1500;
+        var lo = 200, hi = 3400;
         for (var it = 0; it < 22; it++) {
           var midR = (lo + hi) / 2;
           if (rawHeight(Math.cos(ang) * midR, Math.sin(ang) * midR) > 0.6) lo = midR; else hi = midR;
@@ -232,7 +274,7 @@
         pts.push(new THREE.Vector3(Math.cos(ang) * rr, 0.35 + idx * 0.12, Math.sin(ang) * rr));
       }
       var curve = new THREE.CatmullRomCurve3(pts, true);
-      var tube = new THREE.Mesh(new THREE.TubeGeometry(curve, 220, 5.5 - idx * 1.6, 5, true),
+      var tube = new THREE.Mesh(new THREE.TubeGeometry(curve, 260, 7 - idx * 2, 5, true),
         idx ? foamMat.clone() : foamMat);
       tube.scale.y = 0.08;
       tube.renderOrder = 2;
@@ -246,6 +288,7 @@
     var m = new THREE.Mesh(new THREE.PlaneGeometry(s, s),
       new THREE.MeshBasicMaterial({ map: SD.tex.blob, transparent: true, depthWrite: false }));
     m.rotation.x = -Math.PI / 2;
+    if (parent === sceneRef) { var mp = mapPoint(x, z); x = mp[0]; z = mp[1]; }
     m.position.set(x, y, z);
     m.renderOrder = 1;
     parent.add(m);
@@ -268,6 +311,8 @@
     [-560, 430], [520, 300], [645, 295], [-705, 375],
     [465, 175], [-305, 135], [245, 55], [845, 455]
   ];
+  HAMLETS.forEach(function (h) { var mp = mapPoint(h.x, h.z); h.x = mp[0]; h.z = mp[1]; });
+  LONE_FARMS = LONE_FARMS.map(function (f) { return mapPoint(f[0], f[1]); });
   /* circles the forest must keep clear of */
   var SETTLEMENT_CLEAR = HAMLETS.map(function (h) { return [h.x, h.z, 105]; })
     .concat(LONE_FARMS.map(function (f) { return [f[0], f[1], 46]; }));
@@ -498,17 +543,17 @@
     for (xi = 0; xi < 20; xi++) {
       x = -342 + xi * 36;
       if (Math.abs(x + 260) > 26 && Math.abs(x - 150) > 26 && Math.abs(x - 96) > 40) {
-        trySpot(x, 396, 0, 1, false, 31);          /* faces main street */
+        var mp1 = mapPoint(x, 396); trySpot(mp1[0], mp1[1], 0, 1, false, 31);
       }
       x = -324 + xi * 36;
       if (Math.abs(x + 260) > 26 && Math.abs(x - 150) > 26) {
-        trySpot(x, 464, Math.PI, 1, false, 31);    /* faces main street */
+        var mp2 = mapPoint(x, 464); trySpot(mp2[0], mp2[1], Math.PI, 1, false, 31);
       }
     }
     for (xi = 0; xi < 14; xi++) { /* back lane cottages, aligned row */
       x = -312 + xi * 48;
       if (Math.abs(x + 260) > 28 && Math.abs(x - 150) > 28) {
-        trySpot(x, 338, 0, 0.88, false, 38);
+        var mp3 = mapPoint(x, 338); trySpot(mp3[0], mp3[1], 0, 0.88, false, 38);
       }
     }
     /* v5 zoning: NO houses on the quay or beside the strip. The south
@@ -574,7 +619,8 @@
         new THREE.MeshStandardMaterial({
           color: 0xf4ecd8, emissive: 0xffdf9e, emissiveIntensity: sunset ? 0.9 : 0.25
         }));
-      clock.position.set(cx, cy + 26.5, cz - 24.6);
+      var cmp = mapPoint(cx, cz);
+      clock.position.set(cmp[0], cy + (heightAt(cmp[0], cmp[1]) - heightAt(cx, cz)) + 26.5, cmp[1] - 24.6);
       clock.rotation.y = Math.PI;
       group.add(clock);
     })();
@@ -606,7 +652,14 @@
       t.repeat.set(1, Math.max(1, Math.round(len / 34)));
       return new THREE.MeshStandardMaterial({ map: t, roughness: 0.96 });
     }
-    function road(x, z, w, d, mat) {
+    var roadMatShared = roadMat(34);
+    function rawMat4(x, y, z, rx, ry, rz) {
+      return new THREE.Matrix4().compose(new THREE.Vector3(x, y, z),
+        new THREE.Quaternion().setFromEuler(new THREE.Euler(rx || 0, ry || 0, rz || 0)),
+        new THREE.Vector3(1, 1, 1));
+    }
+    function road(ox, oz, w, d, mat) {
+      var mp = mapPoint(ox, oz), x = mp[0], z = mp[1];
       var horiz = w >= d;
       var len = horiz ? w : d;
       var geo = new THREE.PlaneGeometry(horiz ? w : d, horiz ? d : w, Math.max(1, Math.round(len / 60)), 1);
@@ -617,25 +670,23 @@
         pos.setZ(i, heightAt(wx, wz) - heightAt(x, z));
       }
       geo.computeVertexNormals();
-      var m = new THREE.Mesh(geo, mat || roadMat(len));
-      m.rotation.x = -Math.PI / 2;
-      if (!horiz) m.rotation.z = Math.PI / 2;
-      m.position.set(x, heightAt(x, z) + 0.42, z);
-      m.receiveShadow = true;
-      group.add(m);
+      var uv = geo.attributes.uv;
+      for (var ui = 0; ui < uv.count; ui++) {
+        if (horiz) uv.setX(ui, uv.getX(ui) * len / 34);
+        else uv.setY(ui, uv.getY(ui) * len / 34);
+      }
+      col.add(mat || roadMatShared, geo,
+        rawMat4(x, heightAt(x, z) + 0.42, z, -Math.PI / 2, 0, horiz ? 0 : Math.PI / 2));
       /* pale sidewalks so streets read against grass from the air */
       if (!mat) [-1, 1].forEach(function (side) {
-        var sw = new THREE.Mesh(
+        col.add(SD.mat.trim,
           new THREE.PlaneGeometry(horiz ? w : 4.5, horiz ? 4.5 : d),
-          SD.mat.trim);
-        sw.rotation.x = -Math.PI / 2;
-        sw.position.set(horiz ? x : x + side * (w / 2 + 2.2),
-          heightAt(x, z) + 0.36, horiz ? z + side * (d / 2 + 2.2) : z);
-        sw.receiveShadow = true;
-        group.add(sw);
+          rawMat4(horiz ? x : x + side * (w / 2 + 2.2), heightAt(x, z) + 0.36,
+            horiz ? z + side * (d / 2 + 2.2) : z, -Math.PI / 2, 0, 0));
       });
     }
-    function roadPath(pts, width, mat) {
+    function roadPath(oldPts, width, mat) {
+      var pts = oldPts.map(function (q) { return mapPoint(q[0], q[1]); });
       for (var i = 0; i < pts.length - 1; i++) {
         var ax = pts[i][0], az = pts[i][1], bx = pts[i + 1][0], bz = pts[i + 1][1];
         var len = Math.hypot(bx - ax, bz - az);
@@ -643,12 +694,11 @@
         for (var s2 = 0; s2 < segs; s2++) {
           var t0 = s2 / segs, t1 = (s2 + 1) / segs;
           var mx = ax + (bx - ax) * (t0 + t1) / 2, mz = az + (bz - az) * (t0 + t1) / 2;
-          var seg = new THREE.Mesh(
-            new THREE.PlaneGeometry(len / segs + 4, width), mat || roadMat(len / segs));
-          seg.rotation.set(-Math.PI / 2, 0, -Math.atan2(bz - az, bx - ax));
-          seg.position.set(mx, heightAt(mx, mz) + 0.46, mz);
-          seg.receiveShadow = true;
-          group.add(seg);
+          var segGeo = new THREE.PlaneGeometry(len / segs + 4, width);
+          var suv = segGeo.attributes.uv;
+          for (var sui = 0; sui < suv.count; sui++) suv.setX(sui, suv.getX(sui) * (len / segs) / 34);
+          col.add(mat || roadMatShared, segGeo,
+            rawMat4(mx, heightAt(mx, mz) + 0.46, mz, -Math.PI / 2, 0, -Math.atan2(bz - az, bx - ax)));
         }
       }
     }
@@ -672,6 +722,17 @@
     roadPath([[-430, 640], [-560, 660], [-700, 690]], 12);
     roadPath([[430, 640], [560, 640], [700, 640], [860, 640]], 24);
     roadPath([[-260, 362], [-300, 250], [-306, 140]], 10);
+    /* v6 inter-zone highways across the enlarged countryside */
+    roadPath([[120, 430], [210, 408], [300, 392]], 24);          /* town -> city */
+    roadPath([[478, 430], [560, 520], [640, 620]], 26);          /* city -> port */
+    roadPath([[-430, 430], [-430, 560], [-430, 640]], 18);       /* west airport link */
+    roadPath([[430, 430], [430, 560], [430, 640]], 18);          /* east airport link */
+    roadPath([[0, 150], [-20, 300], [-40, 396]], 20);            /* housing -> town */
+    roadPath([[-306, 128], [-180, 110], [0, 95]], 14);           /* mountain village -> housing */
+    roadPath([[-140, 684], [-100, 560], [-60, 464]], 18);        /* beach -> town */
+    roadPath([[790, -90], [650, 80], [540, 250], [452, 330]], 20); /* farm plateau -> city */
+    roadPath([[150, -150], [80, -20], [0, 60]], 14);             /* lake -> housing */
+    roadPath([[580, 380], [620, 500], [660, 600]], 16);          /* east hamlet -> port */
 
     /* --- street lamps: main street, quay, back lane, hamlet greens --- */
     var lampGlowMat = new THREE.MeshBasicMaterial({
@@ -688,7 +749,8 @@
       col.add(bulbMat, new THREE.SphereGeometry(0.75, 10, 8), mat4(lx, ly + 11.2, lz));
       var glow = new THREE.Sprite(lampGlowMat);
       glow.scale.set(11, 11, 1);
-      glow.position.set(lx, ly + 11.2, lz);
+      var gmp = mapPoint(lx, lz);
+      glow.position.set(gmp[0], heightAt(gmp[0], gmp[1]) + 11.2, gmp[1]);
       group.add(glow);
     }
     for (var li = 0; li < 13; li++) lamp(-384 + li * 64, 430 + (li % 2 ? 11 : -11));
@@ -706,7 +768,8 @@
           mat4(px, py + 8.5, z));
         col.add(SD.mat.darkWood, new THREE.BoxGeometry(6.4, 0.4, 0.4),
           mat4(px, py + 16.2, z));
-        pts.push(new THREE.Vector3(px, py + 16.2, z));
+        var pmp = mapPoint(px, z);
+        pts.push(new THREE.Vector3(pmp[0], heightAt(pmp[0], pmp[1]) + 16.2, pmp[1]));
       }
       [-2.8, 2.8].forEach(function (off) {
         var line = [];
@@ -749,7 +812,8 @@
       var field = new THREE.Mesh(new THREE.PlaneGeometry(96, 58), SD.mat.crop);
       field.rotation.x = -Math.PI / 2;
       field.rotation.z = (r() - 0.5) * 0.24;
-      field.position.set(fx, heightAt(fx, fz) + 0.42, fz);
+      var fmp = mapPoint(fx, fz);
+      field.position.set(fmp[0], heightAt(fmp[0], fmp[1]) + 0.42, fmp[1]);
       field.receiveShadow = true;
       group.add(field);
     }
@@ -758,14 +822,15 @@
       plot.rotation.x = -Math.PI / 2;
       plot.rotation.z = r() * 0.8;
       var px3 = h.x + 78, pz3 = h.z + 34;
-      plot.position.set(px3, heightAt(px3, pz3) + 0.42, pz3);
+      plot.position.set(px3, heightAt(px3, pz3) + 0.42, pz3); /* hamlet already mapped */
       plot.receiveShadow = true;
       group.add(plot);
     });
 
     /* --- harbour: longer pier, posts, crates, more boats --- */
     var pier = new THREE.Mesh(new THREE.BoxGeometry(210, 2.2, 13), SD.mat.wood);
-    pier.position.set(-40, 2.2, 744);
+    var pierMp = mapPoint(-40, 744);
+    pier.position.set(pierMp[0], 2.2, pierMp[1]);
     pier.castShadow = true;
     group.add(pier);
     for (var ppi = 0; ppi < 9; ppi++) {
@@ -799,7 +864,8 @@
         new THREE.MeshStandardMaterial({ color: 0xf2ead6, side: THREE.DoubleSide, roughness: 0.9 }));
       sail.position.set(0.3, 1.6, 0);
       boat.add(sail);
-      boat.position.set(-190 + bi * 46 + (r() - 0.5) * 18, 1.1, 776 + (r() - 0.5) * 40);
+      var bmp = mapPoint(-190 + bi * 46 + (r() - 0.5) * 18, 776 + (r() - 0.5) * 40);
+      boat.position.set(bmp[0], 1.1, bmp[1]);
       boat.rotation.y = r() * 6.3;
       boat.userData.bobPhase = r() * 6.3;
       group.add(boat);
@@ -815,7 +881,8 @@
   /* ---------- lighthouse ---------- */
   function buildLighthouse(scene, sunset) {
     var g = new THREE.Group();
-    var x = 640, z = 470, y = Math.max(heightAt(x, z), 2);
+    var lmp = mapPoint(640, 470);
+    var x = lmp[0], z = lmp[1], y = Math.max(heightAt(x, z), 2);
     var stripeA = new THREE.MeshStandardMaterial({ color: 0xe8e2d2, roughness: 0.85 });
     var stripeB = new THREE.MeshStandardMaterial({ color: 0xa84a38, roughness: 0.85 });
     for (var i = 0; i < 5; i++) {
@@ -1035,6 +1102,13 @@
     return out;
   }
   function mat4(x, y, z, rx, ry, rz, sx, sy, sz) {
+    /* world-like translations are deformed to the 5x map; small local
+       offsets (house/tree/aircraft parts) pass through untouched */
+    if (!SD._rawCoords && Math.hypot(x, z) > 95) {
+      var mp = mapPoint(x, z);
+      y += heightAt(mp[0], mp[1]) - heightAt(x, z);
+      x = mp[0]; z = mp[1];
+    }
     var q = new THREE.Quaternion().setFromEuler(new THREE.Euler(rx || 0, ry || 0, rz || 0));
     return new THREE.Matrix4().compose(
       new THREE.Vector3(x, y, z), q,
@@ -1198,9 +1272,11 @@
     }
     function clearOfTown(x, z) {
       if (Math.abs(z - RUNWAY.z) < 105 && Math.abs(x) < 470) return false;  /* airport plain */
-      if (z > 250 && z < 760 && x > -500 && x < 540) return false;          /* town+city */
-      if (x > 470 && z > 470) return false;                                  /* port+industry bay */
-      if (Math.abs(z - 640) < 26 && x > -500 && x < 900) return false;       /* south arterial */
+      if (z > 800 && z < 1120 && x > -620 && x < 470) return false;          /* town */
+      if (z > 520 && z < 980 && x > 430 && x < 1080) return false;           /* city */
+      if (x > 1020 && z > 1020) return false;                                /* port+industry bay */
+      if (Math.abs(z - 1431) < 30 && x > -1150 && x < 2050) return false;    /* south arterial */
+      if (z > 1450 && z < 1780 && x > -1050 && x < 520) return false;        /* beach resort */
       for (var ci = 0; ci < SETTLEMENT_CLEAR.length; ci++) {
         var c = SETTLEMENT_CLEAR[ci];
         var dx = x - c[0], dz = z - c[1];
@@ -1212,7 +1288,7 @@
       var pts = [];
       var guard = 0;
       while (pts.length < count && guard++ < count * 40) {
-        var x = (r() - 0.5) * 2450, z = (r() - 0.5) * 2450;
+        var x = (r() - 0.5) * 5480, z = (r() - 0.5) * 5480;
         var h = heightAt(x, z);
         if (!accept(x, z, h)) continue;
         pts.push([x, h, z]);
@@ -1223,27 +1299,27 @@
     var species = [
       { /* tall layered pine — the high slopes */
         trunk: pineTrunkGeo(30), canopy: pineCanopyGeo(6, 8.6, 13, 33, 101),
-        mat: SD.mat.pineFoliage, n: 620, hMin: 15, hMax: 188, maxSlope: 0.95,
+        mat: SD.mat.pineFoliage, n: 780, hMin: 15, hMax: 188, maxSlope: 0.95,
         hue: [0.325, 0.365], sat: [0.30, 0.46], lit: [0.24, 0.37], sMin: 0.72, sMax: 1.42
       },
       { /* umbrella pine — mid slopes, wider flat layers */
         trunk: pineTrunkGeo(24), canopy: pineCanopyGeo(4, 10.6, 15, 26, 202),
-        mat: SD.mat.pineFoliage, n: 400, hMin: 9, hMax: 152, maxSlope: 0.85,
+        mat: SD.mat.pineFoliage, n: 500, hMin: 9, hMax: 152, maxSlope: 0.85,
         hue: [0.315, 0.355], sat: [0.32, 0.48], lit: [0.26, 0.39], sMin: 0.7, sMax: 1.3
       },
       { /* broadleaf — valleys and village fringe */
         trunk: broadTrunkGeo(13, 10.5), canopy: broadCanopyGeo(false, 303),
-        mat: SD.mat.broadFoliage, n: 480, hMin: 4.5, hMax: 118, maxSlope: 0.7,
+        mat: SD.mat.broadFoliage, n: 600, hMin: 4.5, hMax: 118, maxSlope: 0.7,
         hue: [0.255, 0.315], sat: [0.34, 0.52], lit: [0.28, 0.42], sMin: 0.68, sMax: 1.34
       },
       { /* flat-top acacia — low warm ground */
         trunk: broadTrunkGeo(15, 12.5), canopy: broadCanopyGeo(true, 404),
-        mat: SD.mat.broadFoliage, n: 270, hMin: 4.5, hMax: 78, maxSlope: 0.6,
+        mat: SD.mat.broadFoliage, n: 340, hMin: 4.5, hMax: 78, maxSlope: 0.6,
         hue: [0.235, 0.29], sat: [0.36, 0.54], lit: [0.30, 0.44], sMin: 0.66, sMax: 1.22
       },
       { /* beach palm — the shoreline band */
         trunk: palm.geo, canopy: palmFrondGeo(palm.crownX, palm.crownY),
-        mat: SD.mat.palmFrond, n: 250, hMin: 2.1, hMax: 16, maxSlope: 0.38,
+        mat: SD.mat.palmFrond, n: 310, hMin: 2.1, hMax: 16, maxSlope: 0.38,
         hue: [0.29, 0.34], sat: [0.36, 0.52], lit: [0.30, 0.44], sMin: 0.72, sMax: 1.28
       }
     ];
@@ -1288,7 +1364,7 @@
       { geo: blobGeo(2.0, 606), m: mat4(2.1, 1.4, 0.9, 0, 1.2, 0, 1, 0.7, 1) },
       { geo: blobGeo(1.8, 707), m: mat4(-2.0, 1.3, -0.8, 0, 2.4, 0, 1, 0.7, 1) }
     ]);
-    var bushPts = scatter(540, function (x, z, h) {
+    var bushPts = scatter(720, function (x, z, h) {
       return h > 3.5 && h < 140 && clearOfTown(x, z);
     });
     var bushes = new THREE.InstancedMesh(bushGeo, SD.mat.broadFoliage, bushPts.length);
@@ -1310,7 +1386,7 @@
       { geo: new THREE.CylinderGeometry(1.05, 1.3, 13, 8), m: mat4(0, 0, 0, 0, 0, Math.PI / 2) },
       { geo: new THREE.CylinderGeometry(0.32, 0.5, 4.2, 6), m: mat4(2.6, 1.0, 0, 0, 0, -0.8) }
     ]);
-    var logPts = scatter(95, function (x, z, h) {
+    var logPts = scatter(150, function (x, z, h) {
       return h > 8 && h < 150 && clearOfTown(x, z) && slopeAt(x, z) < 0.55;
     });
     var logs = new THREE.InstancedMesh(logGeo, SD.mat.bark, logPts.length);
@@ -1329,7 +1405,7 @@
     scene.add(logs);
 
     var rockGeo = jitterRadial(new THREE.IcosahedronGeometry(2.8, 1), 0.24, 808);
-    var rockPts = scatter(340, function (x, z, h) { return h > 0.5; });
+    var rockPts = scatter(450, function (x, z, h) { return h > 0.5; });
     var rocks = new THREE.InstancedMesh(rockGeo, SD.mat.stone, rockPts.length);
     rockPts.forEach(function (p, i) {
       var s = 0.5 + r() * 1.9;
@@ -1348,7 +1424,7 @@
     var grassMat = new THREE.MeshStandardMaterial({
       map: SD.tex.grass, alphaTest: 0.32, side: THREE.DoubleSide, roughness: 1
     });
-    var grassPts = scatter(1500, function (x, z, h) {
+    var grassPts = scatter(1900, function (x, z, h) {
       return h > 3.5 && h < 95 && Math.abs(z - RUNWAY.z) > 36 && clearOfTown(x, z);
     });
     var grass = new THREE.InstancedMesh(new THREE.PlaneGeometry(5.5, 4.2), grassMat, grassPts.length * 2);
@@ -1376,9 +1452,9 @@
     });
     for (var i = 0; i < 26; i++) {
       var sp = new THREE.Sprite(cloudMat);
-      var ang = r() * 6.3, rad = 700 + r() * 1900;
-      sp.position.set(Math.cos(ang) * rad, 430 + r() * 260, Math.sin(ang) * rad);
-      var w = 420 + r() * 620;
+      var ang = r() * 6.3, rad = 1500 + r() * 4300;
+      sp.position.set(Math.cos(ang) * rad, 520 + r() * 320, Math.sin(ang) * rad);
+      var w = 620 + r() * 900;
       sp.scale.set(w, w * 0.36, 1);
       sp.userData.drift = 2.2 + r() * 3.4;
       scene.add(sp);
@@ -1392,7 +1468,7 @@
       var mist = new THREE.Mesh(new THREE.PlaneGeometry(620 + r() * 420, 260 + r() * 180), mistMat);
       mist.rotation.x = -Math.PI / 2;
       mist.rotation.z = r() * 3;
-      var mx = (r() - 0.5) * 1500, mz = -320 + (r() - 0.5) * 1050;
+      var mx = (r() - 0.5) * 3400, mz = -720 + (r() - 0.5) * 2350;
       mist.position.set(mx, Math.max(heightAt(mx, mz), 14) + 26 + r() * 34, mz);
       mist.renderOrder = 3;
       scene.add(mist);
@@ -1403,7 +1479,7 @@
     });
     for (var pf = 0; pf < 22; pf++) {
       var puff = new THREE.Sprite(puffMat);
-      var px2 = (r() - 0.5) * 1600, pz2 = -260 + (r() - 0.5) * 1100;
+      var px2 = (r() - 0.5) * 3600, pz2 = -580 + (r() - 0.5) * 2460;
       var ph = heightAt(px2, pz2);
       if (ph < 12) continue;
       puff.position.set(px2, ph + 30 + r() * 26, pz2);
@@ -1436,7 +1512,7 @@
         wing.userData.side = side;
         bird.add(wing);
       });
-      bird.userData = { phase: r() * 6.3, rad: 240 + r() * 420, h: 120 + r() * 130, speed: 0.05 + r() * 0.05 };
+      bird.userData = { phase: r() * 6.3, rad: 420 + r() * 720, h: 140 + r() * 150, speed: 0.05 + r() * 0.05 };
       scene.add(bird);
       birds.push(bird);
     }
@@ -1452,6 +1528,10 @@
     { x: 560, y: 226, z: -260, label: 'East Peak' },
     { x: 430, y: 190, z: 300, label: 'Lighthouse Turn' }
   ];
+  SD.RING_SPOTS.forEach(function (spot) {
+    var mp = mapPoint(spot.x, spot.z);
+    spot.x = mp[0]; spot.z = mp[1]; spot.y += 22;
+  });
 
   function buildRings(scene) {
     var rings = [];
@@ -1471,12 +1551,12 @@
       g.add(inner);
       /* guide beacon column so the next ring reads from far away */
       var beacon = new THREE.Mesh(
-        new THREE.CylinderGeometry(2.2, 3.4, 240, 10, 1, true),
+        new THREE.CylinderGeometry(2.6, 4, 380, 10, 1, true),
         new THREE.MeshBasicMaterial({
           color: 0xffcf7a, transparent: true, opacity: 0.13,
           blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide
         }));
-      beacon.position.y = -120;
+      beacon.position.y = -190;
       g.add(beacon);
       var next = SD.RING_SPOTS[(i + 1) % SD.RING_SPOTS.length];
       g.position.set(spot.x, spot.y, spot.z);
@@ -1492,6 +1572,7 @@
   SD.mat4 = mat4;
 
   SD.buildWorld = function (scene, sunset) {
+    sceneRef = scene;
     buildSky(scene, sunset);
     buildTerrain(scene);
     var sea = buildSea(scene);
@@ -1522,7 +1603,7 @@
         });
         atmo.clouds.forEach(function (cl) {
           cl.position.x += cl.userData.drift * dt;
-          if (cl.position.x > 2900) cl.position.x = -2900;
+          if (cl.position.x > 6500) cl.position.x = -6500;
         });
         atmo.smokes.forEach(function (s) {
           var ph = (t * 0.055 + s.userData.phase) % 1;
@@ -1537,7 +1618,7 @@
         atmo.birds.forEach(function (bird) {
           var u = bird.userData;
           var a = t * u.speed + u.phase;
-          bird.position.set(Math.cos(a) * u.rad - 60, u.h + Math.sin(t * 0.6 + u.phase) * 9, Math.sin(a) * u.rad + 620);
+          bird.position.set(Math.cos(a) * u.rad - 134, u.h + Math.sin(t * 0.6 + u.phase) * 9, Math.sin(a) * u.rad + 1386);
           bird.rotation.y = -a;
           bird.children.forEach(function (wing) {
             wing.rotation.y = wing.userData.side * Math.sin(t * 7 + u.phase) * 0.55;

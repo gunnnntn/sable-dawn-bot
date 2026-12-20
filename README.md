@@ -29,6 +29,15 @@ on the strip mid-route and refuel.
 
 ## The world
 
+**v6 — 5x map.** The playable island area is five times the v5 map
+(about 2.24x in each direction). Downtown/housing, the airport plain,
+the east port/industry bay, the beach resort, the mountain village,
+farms, lake, forest and volcano now sit far apart with real
+countryside, river valley, highways and inland rail corridors between
+them; the mail-ring route, minimap/world map, cruise speed and fuel
+burn were retuned for the longer journeys. Roads are merged and
+vegetation instanced to keep draw calls in check.
+
 A procedural island built to a realism standard: canvas-painted
 textures with Sobel normal maps on every surface, vertex-colour
 terrain strata from wet sand to snow cap, fresnel sea with animated

@@ -10,7 +10,7 @@
   var SD = window.SD;
   var params = new URLSearchParams(location.search);
   var shotPose = parseInt(params.get('shot') || '0', 10);
-  var sunset = shotPose === 1 || shotPose === 5 || shotPose === 6 || params.get('sunset') === '1';
+  var sunset = [1, 5, 6, 12].indexOf(shotPose) >= 0 || params.get('sunset') === '1';
 
   /* ---------- renderer / scene / light rig ---------- */
   var renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
@@ -24,8 +24,8 @@
   document.getElementById('scene').appendChild(renderer.domElement);
 
   var scene = new THREE.Scene();
-  scene.fog = new THREE.Fog(sunset ? 0xc98a5e : 0xbcd4e6, sunset ? 550 : 680, sunset ? 2600 : 3200);
-  var camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.5, 9000);
+  scene.fog = new THREE.Fog(sunset ? 0xc98a5e : 0xbcd4e6, sunset ? 1300 : 1600, sunset ? 7600 : 9000);
+  var camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.5, 16000);
 
   SD.sunDir = sunset
     ? new THREE.Vector3(-0.85, 0.20, -0.38).normalize()
@@ -33,9 +33,9 @@
   var sun = new THREE.DirectionalLight(sunset ? 0xff9a4e : 0xfff0da, sunset ? 3.3 : 2.7);
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
-  sun.shadow.camera.left = -640; sun.shadow.camera.right = 640;
-  sun.shadow.camera.top = 640; sun.shadow.camera.bottom = -640;
-  sun.shadow.camera.near = 200; sun.shadow.camera.far = 3200;
+  sun.shadow.camera.left = -780; sun.shadow.camera.right = 780;
+  sun.shadow.camera.top = 780; sun.shadow.camera.bottom = -780;
+  sun.shadow.camera.near = 200; sun.shadow.camera.far = 4200;
   sun.shadow.bias = -0.00035;
   sun.shadow.normalBias = 2.4;
   scene.add(sun);
@@ -155,7 +155,7 @@
     var terrainFt = Math.max(0, Math.round(SD.heightAt(state.pos.x, state.pos.z) * 3.28));
     var aglFt = Math.max(0, Math.round((state.pos.y - Math.max(SD.heightAt(state.pos.x, state.pos.z), 0)) * 3.28));
     el.vspeed.textContent = (vspeedFpm > 0 ? '+' : '') + Math.round(vspeedFpm) + ' fpm · ' + terrainFt + ' ft';
-    var lat = (-6.2 - state.pos.z / 9000).toFixed(3), lon = (106.8 + state.pos.x / 9000).toFixed(3);
+    var lat = (-6.2 - state.pos.z / 20000).toFixed(3), lon = (106.8 + state.pos.x / 20000).toFixed(3);
     el.gps.textContent = lat + ', ' + lon + ' · ' + Math.round(Math.hypot(state.wind.x, state.wind.z) * 1.94) + ' kt';
     var phase = !engineOn ? 'SHUTDOWN' : !state.airborne
       ? (state.speed > 8 ? 'TAXI / TAKEOFF ROLL' : 'PARKED')
@@ -164,9 +164,9 @@
     el.clock.textContent = weather.label() + ' · ' + el.clock.textContent;
     var stalling = state.airborne && state.speed < 36 - flaps * 5 && !state.finished;
     el.warn.textContent = state.fuel <= 0 ? 'FUEL EMPTY' : state.fuel < 18 ? 'LOW FUEL' :
-      stalling ? 'STALL' : state.speed > 132 ? 'OVERSPEED' :
-      state.airborne && state.pos.x > 180 && state.pos.x < 540 && state.pos.z > 220 &&
-        state.pos.z < 540 && state.pos.y < 175 ? 'BUILDINGS — CLIMB' :
+      stalling ? 'STALL' : state.speed > 150 ? 'OVERSPEED' :
+      state.airborne && state.pos.x > 430 && state.pos.x < 1080 && state.pos.z > 500 &&
+        state.pos.z < 980 && state.pos.y < 185 ? 'BUILDINGS — CLIMB' :
       state.airborne && aglFt < 140 && state.ring < 6 ? 'TERRAIN' :
       state.airborne && !gearDown && aglFt < 420 && state.ring >= 6 ? 'GEAR UP' :
       state.hull < 32 ? 'HULL CRITICAL' : '';
@@ -182,14 +182,23 @@
       x.beginPath(); x.moveTo(W * gi / 6, 0); x.lineTo(W * gi / 6, Hh); x.stroke();
       x.beginPath(); x.moveTo(0, Hh * gi / 6); x.lineTo(W, Hh * gi / 6); x.stroke();
     }
-    function px(wx) { return (wx / 2600 + 0.5) * W; }
-    function pz(wz) { return (wz / 2600 + 0.5) * Hh; }
+    function px(wx) { return (wx / 5800 + 0.5) * W; }
+    function pz(wz) { return (wz / 5800 + 0.5) * Hh; }
     x.fillStyle = '#4a7a48';
-    x.beginPath(); x.ellipse(px(0), pz(0), W * 0.42, Hh * 0.42, 0, 0, 7); x.fill();
+    x.beginPath(); x.ellipse(px(0), pz(0), W * 0.43, Hh * 0.43, 0, 0, 7); x.fill();
     x.fillStyle = '#6b8a52';
-    x.beginPath(); x.ellipse(px(1080), pz(620), W * 0.07, Hh * 0.06, 0, 0, 7); x.fill();
+    var isle = SD.mapPoint(1080, 620);
+    x.beginPath(); x.ellipse(px(isle[0]), pz(isle[1]), W * 0.045, Hh * 0.04, 0, 0, 7); x.fill();
     x.fillStyle = '#d8c096';
-    x.beginPath(); x.ellipse(px(-1020), pz(780), W * 0.085, Hh * 0.07, 0, 0, 7); x.fill();
+    var desert = SD.mapPoint(-1020, 780);
+    x.beginPath(); x.ellipse(px(desert[0]), pz(desert[1]), W * 0.055, Hh * 0.045, 0, 0, 7); x.fill();
+    /* zone markers so the separated districts read on the map */
+    [[330, 330, '#ffd98a'], [690, 640, '#ff9a5e'], [-140, 724, '#ffe9b0'],
+     [0, 95, '#cfe8a8'], [-306, 128, '#e8d8b0'], [560, -520, '#ff7a4a']].forEach(function (zn) {
+      var zp = SD.mapPoint(zn[0], zn[1]);
+      x.fillStyle = zn[2];
+      x.beginPath(); x.arc(px(zp[0]), pz(zp[1]), big ? 7 : 2.8, 0, 7); x.fill();
+    });
     x.strokeStyle = '#ffd98a'; x.lineWidth = big ? 3 : 1.6;
     x.beginPath();
     SD.RING_SPOTS.forEach(function (s, i) {
@@ -203,7 +212,8 @@
     x.fillStyle = '#fff';
     x.fillRect(px(SD.RUNWAY.x) - (big ? 26 : 9), pz(SD.RUNWAY.z) - 2, big ? 52 : 18, big ? 6 : 3.4);
     x.fillStyle = '#ffd98a';
-    x.beginPath(); x.arc(px(330), pz(330), big ? 7 : 3, 0, 7); x.fill();
+    var cityDot = SD.mapPoint(330, 330);
+    x.beginPath(); x.arc(px(cityDot[0]), pz(cityDot[1]), big ? 7 : 3, 0, 7); x.fill();
     x.save();
     x.translate(px(state.pos.x), pz(state.pos.z));
     x.rotate(-state.yaw);
@@ -215,8 +225,8 @@
       x.fillStyle = '#f2ecdc'; x.font = '600 21px system-ui';
       x.fillText('SABLE DAWN — WORLD MAP', 22, 34);
       x.font = '16px system-ui';
-      x.fillText('✈ Sable Intl (runway)   ● Port City   ◎ rings = mail route', 22, Hh - 22);
-      x.fillText('Volcano NE · Lake centre · Delta W · Strait SE', 22, 60);
+      x.fillText('✈ Sable Intl   ● City   ● East Port   ● Beach   ◎ rings = mail route (5x map)', 22, Hh - 22);
+      x.fillText('Volcano NE · Lake centre · Mountain village NW · Delta W · Strait SE', 22, 60);
     }
   }
   var ATC_LINES = [
@@ -375,7 +385,7 @@
       while (dyaw < -Math.PI) dyaw += Math.PI * 2;
       bankTarget = Math.max(-0.55, Math.min(0.55, -dyaw * 0.9));
       pitchTarget = Math.max(-0.22, Math.min(0.26, (tgt.y - state.pos.y) * 0.004));
-      state.throttle += ((state.speed < 78 ? 0.78 : 0.55) - state.throttle) * dt * 0.8;
+      state.throttle += ((state.speed < 96 ? 0.82 : 0.58) - state.throttle) * dt * 0.8;
     }
     state.bank += (bankTarget - state.bank) * Math.min(1, dt * 3.2);
     state.pitch += (pitchTarget - state.pitch) * Math.min(1, dt * 2.4);
@@ -385,12 +395,12 @@
 
     /* thrust vs drag (gear/flaps/spoiler) vs gravity along the flight path */
     var drag = (gearDown ? 7 : 0) + flaps * 5 + (keys.KeyB ? 22 : 0);
-    var targetSpeed = 26 + state.throttle * 72 + (boost ? 26 : 0) - drag;
+    var targetSpeed = 24 + state.throttle * 92 + (boost ? 28 : 0) - drag;
     targetSpeed -= Math.sin(state.pitch) * 34;
     state.speed += (targetSpeed - state.speed) * Math.min(1, dt * 0.55);
     if (keys.KeyB && !state.airborne) state.speed = Math.max(0, state.speed - dt * 30); /* brake/reverse */
     state.speed = Math.max(0, state.speed);
-    if (state.speed > 132) damage(dt * 2.2, 'OVERSPEED');
+    if (state.speed > 150) damage(dt * 2.2, 'OVERSPEED');
 
     var stallSpeed = 36 - flaps * 5 + (weather.state.weather === 'snow' ? 5 : 0); /* icing raises it */
     var stalling = state.airborne && state.speed < stallSpeed;
@@ -424,7 +434,7 @@
     /* fuel: consumption by throttle; BEGINNER is unlimited */
     if (state.throttle > 0.02 && difficulty !== 'BEGINNER') {
       var burn = difficulty === 'FULL' ? 1.35 : difficulty === 'REALISTIC' ? 1.15 : 1;
-      state.fuel = Math.max(0, state.fuel - dt * burn * (0.32 + state.throttle * 0.85 + (boost ? 1.5 : 0)));
+      state.fuel = Math.max(0, state.fuel - dt * burn * 0.72 * (0.32 + state.throttle * 0.85 + (boost ? 1.5 : 0)));
     }
     if (state.comboTimer > 0) {
       state.comboTimer -= dt;
@@ -468,10 +478,10 @@
         state.pos.y = groundY;
       }
     }
-    if (state.pos.y > 640) state.pos.y = 640;
+    if (state.pos.y > 780) state.pos.y = 780;
     var rr = Math.sqrt(state.pos.x * state.pos.x + state.pos.z * state.pos.z);
-    if (rr > 2100) {
-      state.pos.x *= 2100 / rr; state.pos.z *= 2100 / rr;
+    if (rr > 4700) {
+      state.pos.x *= 4700 / rr; state.pos.z *= 4700 / rr;
       banner('TURN BACK', 'THE MAIL ROUTE IS OVER THE ISLAND');
       bannerTimer = 1.4;
     }
@@ -547,7 +557,7 @@
     }
     var desired;
     if (camMode === 4) { /* tower camera */
-      desired = new THREE.Vector3(318, SD.RUNWAY.h + 58, 470);
+      desired = new THREE.Vector3(318, SD.RUNWAY.h + 58, SD.RUNWAY.z - 90);
       camera.position.copy(desired);
       camera.lookAt(state.pos);
       return;
@@ -566,8 +576,8 @@
     }
     var minY = Math.max(SD.heightAt(desired.x, desired.z), 0) + 7;
     /* chase camera never clips downtown towers */
-    if (desired.x > 170 && desired.x < 550 && desired.z > 210 && desired.z < 550) {
-      minY = Math.max(minY, 172);
+    if (desired.x > 430 && desired.x < 1080 && desired.z > 500 && desired.z < 980) {
+      minY = Math.max(minY, 185);
     }
     if (desired.y < minY) desired.y = minY;
     var k = shotPose > 0 ? 1 : Math.min(1, dt * 4.2);
@@ -586,51 +596,66 @@
     running = true;
     state.time = 42;
     if (n === 1) { /* cover: big plane, city grid + arterials + airport */
-      state.pos.set(-430, 175, 720);
+      state.pos.set(-350, 215, 1280);
       state.yaw = -1.05; state.pitch = -0.04; state.bank = 0.14;
       state.speed = 88; state.throttle = 0.78; state.ring = 0; state.score = 0;
       camMode = 0;
     } else if (n === 2) {
-      state.pos.set(-62, 124, 382);
+      state.pos.set(-139, 140, 854);
       state.yaw = 0.88; state.pitch = 0.08; state.bank = 0.14;
       state.speed = 92; state.throttle = 0.82; state.ring = 1; state.score = 840; state.combo = 2;
       camMode = 1;
     } else if (n === 3) {
-      state.pos.set(318, 275, 6);
+      state.pos.set(711, 300, 13);
       state.yaw = -0.76; state.pitch = -0.04; state.bank = 0.5;
       state.speed = 96; state.throttle = 0.86; state.ring = 4; state.score = 2680; state.combo = 3;
       camMode = 2;
     } else if (n === 4) {
-      state.pos.set(-545, 66, SD.RUNWAY.z);
+      state.pos.set(-620, 72, SD.RUNWAY.z);
       state.yaw = -Math.PI / 2; state.pitch = -0.055; state.bank = 0.03;
       state.speed = 68; state.throttle = 0.34; state.ring = 6; state.score = 4120;
       state.fuel = 46; state.hull = 88;
       camMode = 0;
     } else if (n === 5) { /* port + industry bay, separated from housing */
-      state.pos.set(390, 165, 820);
+      state.pos.set(980, 190, 1680);
       state.yaw = -1.12; state.pitch = -0.05; state.bank = 0.2;
       state.speed = 90; state.throttle = 0.8; state.ring = 5; state.score = 3560; state.combo = 4;
       state.fuel = 58;
       camMode = 0;
     } else if (n === 6) { /* elevated bridge, ramps merged into ground roads */
-      state.pos.set(520, 150, 800);
+      state.pos.set(1350, 180, 1720);
       state.yaw = -1.25; state.pitch = -0.05; state.bank = 0.18;
       state.speed = 84; state.throttle = 0.7; state.ring = 0; state.score = 1200;
       camMode = 0;
     } else if (n === 7) { /* storm over the harbour */
-      state.pos.set(-120, 130, 640);
+      state.pos.set(-268, 150, 1431);
       state.yaw = -1.2; state.pitch = 0.02; state.bank = -0.3;
       state.speed = 92; state.throttle = 0.86; state.ring = 0; state.score = 640;
       camMode = 0;
     } else if (n === 8) { /* volcano + snow peaks */
-      state.pos.set(180, 310, -140);
+      state.pos.set(403, 340, -313);
       state.yaw = -0.72; state.pitch = 0.03; state.bank = 0.34;
       state.speed = 96; state.throttle = 0.88; state.ring = 4; state.score = 2680;
       camMode = 0;
     } else if (n === 9) { /* coastal stilt village + delta */
-      state.pos.set(-420, 96, 610);
+      state.pos.set(-939, 115, 1364);
       state.yaw = -1.95; state.pitch = -0.04; state.bank = 0.2;
       state.speed = 82; state.throttle = 0.72; state.ring = 0; state.score = 480;
+      camMode = 0;
+    } else if (n === 10) { /* high wide overview: separated zones + minimap */
+      state.pos.set(-900, 430, 1500);
+      state.yaw = -0.72; state.pitch = -0.10; state.bank = 0.10;
+      state.speed = 104; state.throttle = 0.86; state.ring = 0; state.score = 0;
+      camMode = 0;
+    } else if (n === 11) { /* downtown towers, port/airport distant */
+      state.pos.set(180, 300, 1120);
+      state.yaw = -0.92; state.pitch = -0.05; state.bank = 0.16;
+      state.speed = 96; state.throttle = 0.84; state.ring = 5; state.score = 3560; state.combo = 3;
+      camMode = 0;
+    } else if (n === 12) { /* rail + highway corridor across enlarged countryside */
+      state.pos.set(-980, 260, 820);
+      state.yaw = -1.18; state.pitch = -0.06; state.bank = 0.18;
+      state.speed = 98; state.throttle = 0.84; state.ring = 1; state.score = 840; state.combo = 2;
       camMode = 0;
     }
     state.airborne = true;
@@ -644,6 +669,9 @@
     if (n === 5) banner('EAST PORT', 'INDUSTRY BAY — CLEAR OF HOUSING');
     if (n === 6) banner('SKY BRIDGE', 'RAMPS MERGE INTO THE PORT ROAD');
     if (n === 4) banner('FINAL APPROACH', 'STRIP BY THE LIGHTHOUSE');
+    if (n === 10) banner('SABLE DAWN — 5X MAP', 'CITY · AIRPORT · EAST PORT · BEACH');
+    if (n === 11) banner('DOWNTOWN', 'PORT AND AIRPORT FAR BEYOND');
+    if (n === 12) banner('INLAND CORRIDOR', 'RAIL AND HIGHWAY ACROSS THE COUNTRYSIDE');
     bannerTimer = 99;
   }
 
@@ -661,7 +689,7 @@
       world.update(worldTime, dt, new THREE.Vector3(2, 0, 3));
       plane.update(worldTime, dt, state.throttle, state.bank);
       placePlane();
-      sun.position.copy(state.pos).addScaledVector(SD.sunDir, 1500);
+      sun.position.copy(state.pos).addScaledVector(SD.sunDir, 2200);
       sun.target.position.copy(state.pos);
       updateCamera(1);
       renderer.render(scene, camera);
@@ -707,14 +735,14 @@
     world.update(worldTime, dt, state.wind);
     plane.update(worldTime, dt, state.throttle, state.bank);
     placePlane();
-    sun.position.copy(state.pos).addScaledVector(SD.sunDir, 1500);
+    sun.position.copy(state.pos).addScaledVector(SD.sunDir, 2200);
     sun.target.position.copy(state.pos);
     updateCamera(dt);
     updateHUD();
     renderer.render(scene, camera);
   }
 
-  if (shotPose >= 1 && shotPose <= 9) poseShot(shotPose);
+  if (shotPose >= 1 && shotPose <= 12) poseShot(shotPose);
   else {
     placePlane();
     updateHUD();
