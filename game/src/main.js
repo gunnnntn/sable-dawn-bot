@@ -49,6 +49,17 @@
 
   SD.buildTextures();
   var world = SD.buildWorld(scene, sunset);
+  var weather = SD.buildWeather(scene, sun, hemi, renderer);
+  if (params.get('time') || params.get('weather')) {
+    weather.set(params.get('time'), params.get('weather'));
+  }
+  weather.set(sunset ? 'sunset' : 'day', 'clear');
+  if (shotPose === 6) weather.set('night', 'clear');
+  if (shotPose === 7) weather.set('day', 'storm');
+  if (shotPose === 5) weather.set('sunset', 'clear');
+  var autopilot = false, flaps = 0, gearDown = true, engineOn = true, muted = false;
+  var difficulty = 'NORMAL'; /* BEGINNER / NORMAL / REALISTIC / FULL — L cycles */
+  var prevY = 0, vspeedFpm = 0, atcTimer = 0;
   var plane = SD.buildAircraft();
   scene.add(plane);
   var cockpit = SD.buildCockpit();
@@ -78,7 +89,8 @@
   var el = {};
   ['missionText', 'ringDots', 'score', 'combo', 'clock', 'alt', 'speed', 'heading',
    'ringDist', 'compassStrip', 'fuelFill', 'hullFill', 'thrFill', 'fuelVal',
-   'hullVal', 'thrVal', 'banner', 'warn', 'ringArrow', 'overlay'].forEach(function (id) {
+   'hullVal', 'thrVal', 'banner', 'warn', 'ringArrow', 'overlay', 'vspeed', 'gps',
+   'phase', 'atc', 'minimap', 'bigmap', 'bigmapCanvas'].forEach(function (id) {
     el[id] = document.getElementById(id);
   });
   var strip = '';
@@ -139,11 +151,79 @@
       el.ringArrow.style.transform = 'rotate(' + (-rrel * 180 / Math.PI) + 'deg)';
       el.ringArrow.style.opacity = state.finished ? 0 : 1;
     }
-    var stalling = state.airborne && state.speed < 36 && !state.finished;
-    el.warn.textContent = state.fuel <= 0 ? 'FUEL EMPTY' : stalling ? 'STALL' :
+    var terrainFt = Math.max(0, Math.round(SD.heightAt(state.pos.x, state.pos.z) * 3.28));
+    var aglFt = Math.max(0, Math.round((state.pos.y - Math.max(SD.heightAt(state.pos.x, state.pos.z), 0)) * 3.28));
+    el.vspeed.textContent = (vspeedFpm > 0 ? '+' : '') + Math.round(vspeedFpm) + ' fpm · ' + terrainFt + ' ft';
+    var lat = (-6.2 - state.pos.z / 9000).toFixed(3), lon = (106.8 + state.pos.x / 9000).toFixed(3);
+    el.gps.textContent = lat + ', ' + lon + ' · ' + Math.round(Math.hypot(state.wind.x, state.wind.z) * 1.94) + ' kt';
+    var phase = !engineOn ? 'SHUTDOWN' : !state.airborne
+      ? (state.speed > 8 ? 'TAXI / TAKEOFF ROLL' : 'PARKED')
+      : state.ring >= 6 ? 'APPROACH · ILS' : vspeedFpm > 180 ? 'CLIMB' : vspeedFpm < -180 ? 'DESCENT' : 'CRUISE';
+    el.phase.textContent = phase + ' · F' + flaps + ' G' + (gearDown ? '▼' : '▲') + (autopilot ? ' AP' : '');
+    el.clock.textContent = weather.label() + ' · ' + el.clock.textContent;
+    var stalling = state.airborne && state.speed < 36 - flaps * 5 && !state.finished;
+    el.warn.textContent = state.fuel <= 0 ? 'FUEL EMPTY' : state.fuel < 18 ? 'LOW FUEL' :
+      stalling ? 'STALL' : state.speed > 132 ? 'OVERSPEED' :
+      state.airborne && aglFt < 140 && state.ring < 6 ? 'TERRAIN' :
+      state.airborne && !gearDown && aglFt < 420 && state.ring >= 6 ? 'GEAR UP' :
       state.hull < 32 ? 'HULL CRITICAL' : '';
     el.warn.style.opacity = el.warn.textContent ? 1 : 0;
+    drawMap(el.minimap, false);
   }
+  function drawMap(cv, big) {
+    if (!cv || !cv.getContext) return;
+    var x = cv.getContext('2d'), W = cv.width, Hh = cv.height;
+    x.fillStyle = '#16405e'; x.fillRect(0, 0, W, Hh);
+    x.strokeStyle = 'rgba(255,255,255,.16)'; x.lineWidth = 1;
+    for (var gi = 1; gi < 6; gi++) {
+      x.beginPath(); x.moveTo(W * gi / 6, 0); x.lineTo(W * gi / 6, Hh); x.stroke();
+      x.beginPath(); x.moveTo(0, Hh * gi / 6); x.lineTo(W, Hh * gi / 6); x.stroke();
+    }
+    function px(wx) { return (wx / 2600 + 0.5) * W; }
+    function pz(wz) { return (wz / 2600 + 0.5) * Hh; }
+    x.fillStyle = '#4a7a48';
+    x.beginPath(); x.ellipse(px(0), pz(0), W * 0.42, Hh * 0.42, 0, 0, 7); x.fill();
+    x.fillStyle = '#6b8a52';
+    x.beginPath(); x.ellipse(px(1080), pz(620), W * 0.07, Hh * 0.06, 0, 0, 7); x.fill();
+    x.fillStyle = '#d8c096';
+    x.beginPath(); x.ellipse(px(-1020), pz(780), W * 0.085, Hh * 0.07, 0, 0, 7); x.fill();
+    x.strokeStyle = '#ffd98a'; x.lineWidth = big ? 3 : 1.6;
+    x.beginPath();
+    SD.RING_SPOTS.forEach(function (s, i) {
+      if (i === 0) x.moveTo(px(s.x), pz(s.z)); else x.lineTo(px(s.x), pz(s.z));
+    });
+    x.lineTo(px(SD.RUNWAY.x), pz(SD.RUNWAY.z)); x.stroke();
+    SD.RING_SPOTS.forEach(function (s, i) {
+      x.fillStyle = i === state.ring ? '#ffb83e' : '#ffe2a0';
+      x.beginPath(); x.arc(px(s.x), pz(s.z), big ? 8 : 3.4, 0, 7); x.fill();
+    });
+    x.fillStyle = '#fff';
+    x.fillRect(px(SD.RUNWAY.x) - (big ? 26 : 9), pz(SD.RUNWAY.z) - 2, big ? 52 : 18, big ? 6 : 3.4);
+    x.fillStyle = '#ffd98a';
+    x.beginPath(); x.arc(px(330), pz(330), big ? 7 : 3, 0, 7); x.fill();
+    x.save();
+    x.translate(px(state.pos.x), pz(state.pos.z));
+    x.rotate(-state.yaw);
+    x.fillStyle = '#ff6b4a';
+    x.beginPath(); x.moveTo(0, big ? -13 : -6); x.lineTo(big ? 8 : 4, big ? 10 : 5);
+    x.lineTo(big ? -8 : -4, big ? 10 : 5); x.closePath(); x.fill();
+    x.restore();
+    if (big) {
+      x.fillStyle = '#f2ecdc'; x.font = '600 21px system-ui';
+      x.fillText('SABLE DAWN — WORLD MAP', 22, 34);
+      x.font = '16px system-ui';
+      x.fillText('✈ Sable Intl (runway)   ● Port City   ◎ rings = mail route', 22, Hh - 22);
+      x.fillText('Volcano NE · Lake centre · Delta W · Strait SE', 22, 60);
+    }
+  }
+  var ATC_LINES = [
+    'ATC: Sable Dawn, wind calm, cleared takeoff runway east.',
+    'ATC: Traffic in the circuit, one AI on downwind.',
+    'ATC: Weather update — check T/Y, storm cell offshore.',
+    'ATC: Cleared approach, ILS glideslope alive, gear check.',
+    'ATC: Departures: SD101 06:10 · SD204 07:25 · Ferry flight 08:00.',
+    'ATC: Port crane active, ships in the strait, keep clear.'
+  ];
 
   /* ---------- procedural audio ---------- */
   var audio = { ctx: null };
@@ -204,6 +284,33 @@
       bannerTimer = 1.1;
     }
     if (e.code === 'KeyR') { resetState(); running = true; el.overlay.style.display = 'none'; }
+    if (e.code === 'KeyT') { banner('TIME', weather.cycleTime().toUpperCase()); bannerTimer = 1.2; }
+    if (e.code === 'KeyY') { banner('WEATHER', weather.cycleWeather().toUpperCase()); bannerTimer = 1.2; }
+    if (e.code === 'KeyP') {
+      autopilot = !autopilot;
+      banner(autopilot ? 'AUTOPILOT ON' : 'AUTOPILOT OFF', autopilot ? 'ALT + HEADING TO NEXT RING' : '');
+      bannerTimer = 1.4;
+    }
+    if (e.code === 'KeyF') { flaps = (flaps + 1) % 3; banner('FLAPS', ['UP', 'TAKEOFF', 'LANDING'][flaps]); bannerTimer = 1; }
+    if (e.code === 'KeyG') { gearDown = !gearDown; banner('GEAR', gearDown ? 'DOWN · THREE GREEN' : 'UP'); bannerTimer = 1; }
+    if (e.code === 'KeyI') { engineOn = !engineOn; banner('ENGINE', engineOn ? 'STARTED · RPM RISING' : 'SHUTDOWN'); bannerTimer = 1.2; }
+    if (e.code === 'KeyN') {
+      muted = !muted;
+      if (audio.master) audio.master.gain.value = muted ? 0 : 0.5;
+      banner('SOUND', muted ? 'MUTED' : 'ON'); bannerTimer = 0.9;
+    }
+    if (e.code === 'KeyM') {
+      var show = el.bigmap.style.display !== 'flex';
+      el.bigmap.style.display = show ? 'flex' : 'none';
+      if (show) drawMap(el.bigmapCanvas, true);
+    }
+    if (e.code === 'KeyV') { camMode = (camMode + 1) % 5; banner(['CHASE', 'COCKPIT', 'SIDE', 'WING', 'TOWER'][camMode] + ' CAMERA', ''); bannerTimer = 1; }
+    if (e.code === 'KeyL') {
+      var modes = ['BEGINNER', 'NORMAL', 'REALISTIC', 'FULL'];
+      difficulty = modes[(modes.indexOf(difficulty) + 1) % modes.length];
+      banner('DIFFICULTY', difficulty + (difficulty === 'BEGINNER' ? ' · ASSISTED + UNLIMITED FUEL' : ''));
+      bannerTimer = 1.4;
+    }
   });
   window.addEventListener('keyup', function (e) { keys[e.code] = false; });
   document.getElementById('startBtn').addEventListener('click', function () {
@@ -253,28 +360,53 @@
     var bankTarget = 0;
     if (keys.ArrowLeft || keys.KeyA) bankTarget = -0.85;
     if (keys.ArrowRight || keys.KeyD) bankTarget = 0.85;
-    state.bank += (bankTarget - state.bank) * Math.min(1, dt * 3.2);
     var pitchTarget = 0;
     if (keys.ArrowUp) pitchTarget = 0.34;
     if (keys.ArrowDown) pitchTarget = -0.38;
+    if (autopilot && state.airborne) {
+      var tgt = state.ring < SD.RING_SPOTS.length
+        ? SD.RING_SPOTS[state.ring] : { x: SD.RUNWAY.x, y: 90, z: SD.RUNWAY.z };
+      var wantYaw = Math.atan2(-(tgt.x - state.pos.x), -(tgt.z - state.pos.z));
+      var dyaw = wantYaw - state.yaw;
+      while (dyaw > Math.PI) dyaw -= Math.PI * 2;
+      while (dyaw < -Math.PI) dyaw += Math.PI * 2;
+      bankTarget = Math.max(-0.55, Math.min(0.55, -dyaw * 0.9));
+      pitchTarget = Math.max(-0.22, Math.min(0.26, (tgt.y - state.pos.y) * 0.004));
+      state.throttle += ((state.speed < 78 ? 0.78 : 0.55) - state.throttle) * dt * 0.8;
+    }
+    state.bank += (bankTarget - state.bank) * Math.min(1, dt * 3.2);
     state.pitch += (pitchTarget - state.pitch) * Math.min(1, dt * 2.4);
+    if (keys.KeyQ) state.yaw += dt * 0.34; /* rudder */
+    if (keys.KeyE) state.yaw -= dt * 0.34;
+    if (!engineOn) state.throttle = Math.max(0, state.throttle - dt * 0.9);
 
-    var targetSpeed = 26 + state.throttle * 72 + (boost ? 26 : 0);
+    /* thrust vs drag (gear/flaps/spoiler) vs gravity along the flight path */
+    var drag = (gearDown ? 7 : 0) + flaps * 5 + (keys.KeyB ? 22 : 0);
+    var targetSpeed = 26 + state.throttle * 72 + (boost ? 26 : 0) - drag;
     targetSpeed -= Math.sin(state.pitch) * 34;
     state.speed += (targetSpeed - state.speed) * Math.min(1, dt * 0.55);
+    if (keys.KeyB && !state.airborne) state.speed = Math.max(0, state.speed - dt * 30); /* brake/reverse */
     state.speed = Math.max(0, state.speed);
+    if (state.speed > 132) damage(dt * 2.2, 'OVERSPEED');
 
-    var stalling = state.airborne && state.speed < 36;
+    var stallSpeed = 36 - flaps * 5 + (weather.state.weather === 'snow' ? 5 : 0); /* icing raises it */
+    var stalling = state.airborne && state.speed < stallSpeed;
     if (stalling) state.pitch -= dt * 0.55;
     state.pitch = Math.max(-0.72, Math.min(0.62, state.pitch));
 
     var turnRate = state.bank * 0.62 * Math.min(1, state.speed / 62);
     state.yaw -= turnRate * dt;
 
-    /* crosswind gusts over the peaks */
+    /* crosswind + turbulence: stronger over peaks, coast and in storms */
     state.gust = Math.sin(state.time * 0.5) * 0.5 + Math.sin(state.time * 1.37 + 2) * 0.5;
-    var gustAmt = state.pos.y > 150 ? 5.5 : 2.2;
-    state.wind.set(state.gust * gustAmt, Math.sin(state.time * 2.1) * 0.7, 2.4 + state.gust * 1.6);
+    var gustAmt = (state.pos.y > 150 ? 5.5 : 2.2) * (1 + weather.state.gust * 2.4);
+    state.wind.copy(weather.state.wind);
+    state.wind.x += state.gust * gustAmt;
+    state.wind.y = Math.sin(state.time * 2.1) * (0.7 + weather.state.gust * 2.6);
+    if (state.airborne && weather.state.gust > 0.4) {
+      state.bank += Math.sin(state.time * 3.1) * dt * weather.state.gust * 0.35;
+      state.pitch += Math.cos(state.time * 2.6) * dt * weather.state.gust * 0.2;
+    }
 
     var fwd = forward();
     var ms = state.speed * 0.514;
@@ -286,9 +418,10 @@
     }
     if (state.airborne && state.speed < 40) state.pos.y -= dt * (40 - state.speed) * 0.22;
 
-    /* fuel */
-    if (state.throttle > 0.02) {
-      state.fuel = Math.max(0, state.fuel - dt * (0.32 + state.throttle * 0.85 + (boost ? 1.5 : 0)));
+    /* fuel: consumption by throttle; BEGINNER is unlimited */
+    if (state.throttle > 0.02 && difficulty !== 'BEGINNER') {
+      var burn = difficulty === 'FULL' ? 1.35 : difficulty === 'REALISTIC' ? 1.15 : 1;
+      state.fuel = Math.max(0, state.fuel - dt * burn * (0.32 + state.throttle * 0.85 + (boost ? 1.5 : 0)));
     }
     if (state.comboTimer > 0) {
       state.comboTimer -= dt;
@@ -410,7 +543,16 @@
       return;
     }
     var desired;
-    if (camMode === 2) {
+    if (camMode === 4) { /* tower camera */
+      desired = new THREE.Vector3(318, SD.RUNWAY.h + 58, 470);
+      camera.position.copy(desired);
+      camera.lookAt(state.pos);
+      return;
+    }
+    if (camMode === 3) { /* wing camera */
+      var wingSide = new THREE.Vector3(fwd.z, 0, -fwd.x).normalize();
+      desired = state.pos.clone().addScaledVector(wingSide, 26).add(new THREE.Vector3(0, 4, 0));
+    } else if (camMode === 2) {
       var side = new THREE.Vector3(fwd.z, 0, -fwd.x).normalize();
       desired = state.pos.clone().addScaledVector(side, 52).add(new THREE.Vector3(0, 9, 0));
     } else {
@@ -437,8 +579,8 @@
     running = true;
     state.time = 42;
     if (n === 1) {
-      state.pos.set(-3, 92, 352);
-      state.yaw = 0.90; state.pitch = 0.10; state.bank = 0.16;
+      state.pos.set(-380, 145, 610);
+      state.yaw = -1.02; state.pitch = -0.02; state.bank = 0.14;
       state.speed = 88; state.throttle = 0.78; state.ring = 0; state.score = 0;
       camMode = 0;
     } else if (n === 2) {
@@ -463,6 +605,26 @@
       state.speed = 90; state.throttle = 0.8; state.ring = 5; state.score = 3560; state.combo = 4;
       state.fuel = 58;
       camMode = 0;
+    } else if (n === 6) { /* night port city */
+      state.pos.set(180, 150, 560);
+      state.yaw = 2.55; state.pitch = -0.06; state.bank = 0.18;
+      state.speed = 84; state.throttle = 0.7; state.ring = 0; state.score = 1200;
+      camMode = 0;
+    } else if (n === 7) { /* storm over the harbour */
+      state.pos.set(-120, 130, 640);
+      state.yaw = -1.2; state.pitch = 0.02; state.bank = -0.3;
+      state.speed = 92; state.throttle = 0.86; state.ring = 0; state.score = 640;
+      camMode = 0;
+    } else if (n === 8) { /* volcano + snow peaks */
+      state.pos.set(180, 310, -140);
+      state.yaw = -0.72; state.pitch = 0.03; state.bank = 0.34;
+      state.speed = 96; state.throttle = 0.88; state.ring = 4; state.score = 2680;
+      camMode = 0;
+    } else if (n === 9) { /* coastal stilt village + delta */
+      state.pos.set(-420, 96, 610);
+      state.yaw = -1.95; state.pitch = -0.04; state.bank = 0.2;
+      state.speed = 82; state.throttle = 0.72; state.ring = 0; state.score = 480;
+      camMode = 0;
     }
     state.airborne = true;
     state.fuel = state.fuel || 100;
@@ -471,7 +633,7 @@
     camPos.copy(state.pos).add(new THREE.Vector3(0, 40, 90));
     updateCamera(1);
     updateHUD();
-    if (n === 1) banner('RING 1 — HARBOUR GATE', 'THREAD THE GOLD');
+    if (n === 1) banner('SABLE PORT CITY', 'RING 1 — HARBOUR GATE');
     if (n === 4) banner('FINAL APPROACH', 'STRIP BY THE LIGHTHOUSE');
     if (n === 5) banner('LIGHTHOUSE TURN', 'LAST RING BEFORE HOME');
     bannerTimer = 99;
@@ -512,6 +674,28 @@
       bannerTimer -= dt;
       if (bannerTimer <= 0) el.banner.style.opacity = 0;
     }
+    vspeedFpm = dt > 0 ? (state.pos.y - prevY) / dt * 196.85 : 0;
+    prevY = state.pos.y;
+    weather.update(worldTime, dt, state.pos);
+    atcTimer -= dt;
+    if (atcTimer <= 0) {
+      atcTimer = 16;
+      var navTgt = state.ring < SD.RING_SPOTS.length ? SD.RING_SPOTS[state.ring]
+        : { x: SD.RUNWAY.x, y: 40, z: SD.RUNWAY.z, label: 'Sable Intl ILS' };
+      var navDist = Math.round(Math.hypot(navTgt.x - state.pos.x, navTgt.z - state.pos.z));
+      el.atc.textContent = Math.random() < 0.35
+        ? 'NAV GPS/FMS · NEXT ' + (navTgt.label || 'WP') + ' ' + navDist + ' m · ETA ' +
+          Math.max(1, Math.round(navDist / Math.max(20, state.speed))) + ' min · VOR SBL 112.4 DME ' +
+          (navDist / 1852).toFixed(1) + ' NM · ILS LOC/GS ' + (state.ring >= 6 ? 'CAPTURED' : 'STBY') +
+          ' · XTE 0.0 · TCAS CLEAR · XPDR 1200'
+        : Math.random() < 0.55
+        ? 'SYS ' + difficulty + ' · RPM ' + Math.round(620 + state.throttle * 1750) +
+          ' · OIL ' + Math.round(58 + state.throttle * 22) + ' psi · TEMP ' +
+          Math.round(72 + state.throttle * 48) + '°C · BATT 28V · HYD ' +
+          (gearDown ? '3000' : '2850') + ' psi · FUEL PUMP ON · ATIS ' + weather.label()
+        : ATC_LINES[(Math.random() * ATC_LINES.length) | 0];
+      tone(1240, 0.09, 'sine', 0.05);
+    }
     world.update(worldTime, dt, state.wind);
     plane.update(worldTime, dt, state.throttle, state.bank);
     placePlane();
@@ -522,7 +706,7 @@
     renderer.render(scene, camera);
   }
 
-  if (shotPose >= 1 && shotPose <= 5) poseShot(shotPose);
+  if (shotPose >= 1 && shotPose <= 9) poseShot(shotPose);
   else {
     placePlane();
     updateHUD();
@@ -537,7 +721,18 @@
       state.pos.set(x, y, z); state.yaw = yaw; state.airborne = true;
       state.speed = 90; state.throttle = 0.8;
     },
-    press: function (code, down) { keys[code] = !!down; }
+    press: function (code, down) { keys[code] = !!down; },
+    key: function (code) {
+      window.dispatchEvent(new KeyboardEvent('keydown', { code: code }));
+    },
+    systems: function () {
+      return {
+        autopilot: autopilot, flaps: flaps, gearDown: gearDown, engineOn: engineOn,
+        difficulty: difficulty, weather: weather.label(),
+        drawCalls: renderer.info.render.calls,
+        triangles: renderer.info.render.triangles
+      };
+    }
   };
   frame();
 })();

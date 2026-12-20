@@ -109,15 +109,17 @@
     return c;
   }
 
-  function roofTiles() {
-    var r = rng(4242), c = canvas(256, 256), x = c.getContext('2d');
-    x.fillStyle = '#7a4636'; x.fillRect(0, 0, 256, 256);
+  function roofTiles(base, seed) {
+    base = base || [146, 80, 58];
+    var r = rng(seed || 4242), c = canvas(256, 256), x = c.getContext('2d');
+    x.fillStyle = 'rgb(' + (base[0] * 0.55 | 0) + ',' + (base[1] * 0.55 | 0) + ',' + (base[2] * 0.55 | 0) + ')';
+    x.fillRect(0, 0, 256, 256);
     var rowH = 32, colW = 32;
     for (var row = 0; row < 8; row++) {
       for (var col = -1; col < 9; col++) {
         var off = (row % 2) * colW / 2;
         var tone = 0.82 + r() * 0.4;
-        x.fillStyle = 'rgb(' + (146 * tone | 0) + ',' + (80 * tone | 0) + ',' + (58 * tone | 0) + ')';
+        x.fillStyle = 'rgb(' + (base[0] * tone | 0) + ',' + (base[1] * tone | 0) + ',' + (base[2] * tone | 0) + ')';
         x.beginPath();
         x.roundRect(col * colW + off + 1, row * rowH + 1, colW - 2, rowH + 8, 7);
         x.fill();
@@ -507,10 +509,15 @@
   SD.buildTextures = function () {
     SD.tex = {};
     SD.tex.rough = toTex(roughnessVar(), false);
-    var plasterTones = ['#e6dbc6', '#dfd2b8', '#e9e2d2', '#d9c8ae', '#e2d6c2', '#d5c3a4', '#ece4d4', '#decdb2'];
+    var plasterTones = ['#e6dbc6', '#dfd2b8', '#e9e2d2', '#d9c8ae', '#e2d6c2', '#d5c3a4',
+      '#ece4d4', '#decdb2', '#cfd4bd', '#c3cfd2', '#e3cfa8', '#dcc0b2'];
     SD.mat = {
       ground: mat(groundDetail(), { normal: 1.3, roughness: 1 }),
       roof: mat(roofTiles(), { normal: 3.0, roughness: 0.92 }),
+      /* roof families: terracotta, slate, dark shingle, mossy clay, weathered red */
+      roofs: [[146, 80, 58], [92, 102, 112], [96, 74, 56], [122, 104, 70], [134, 66, 50]]
+        .map(function (b, i) { return mat(roofTiles(b, 4242 + i * 977), { normal: 3.0, roughness: 0.92 }); }),
+      dirt: mat(asphalt(), { normal: 1.4, roughness: 1 }),
       brick: mat(brick(), { normal: 2.6, roughness: 0.95 }),
       stone: mat(stone(), { normal: 2.6, roughness: 1 }),
       asphalt: mat(asphalt(), { normal: 1.7, roughness: 0.97 }),
@@ -540,6 +547,7 @@
       tyre: new THREE.MeshStandardMaterial({ color: 0x1c1e20, roughness: 0.95 })
     };
     SD.mat.foliage.flatShading = false;
+    SD.mat.dirt.color.setHex(0xb59a78); /* gravel tint over the asphalt grain */
     SD.tex.foam = toTex(foamBand());
     SD.tex.cloud = toTex(cloudPuff());
     SD.tex.blob = toTex(blobAO());

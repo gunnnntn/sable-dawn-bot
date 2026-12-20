@@ -50,6 +50,13 @@
     h += gauss(x, z, -80, -620, 330, 120);    /* north ridge */
     h += gauss(x, z, 300, 180, 300, 52);      /* green shoulder */
     h += gauss(x, z, -560, 160, 300, 64);
+    /* volcano cone NE with a crater dip (lava + smoke in landmarks) */
+    h += gauss(x, z, 560, -520, 240, 205);
+    h -= gauss(x, z, 560, -520, 62, 58);
+    /* high plateau E, flat-topped farmland */
+    h += gauss(x, z, 790, -90, 300, 74) * smooth(430, 240, Math.hypot(x - 790, z + 90));
+    /* lake basin in the central valley (water disc in landmarks) */
+    h -= gauss(x, z, 150, -150, 120, 62);
     var ridge = ridged(x * 0.0016 + 7, z * 0.0016 - 3);
     h += Math.pow(ridge, 2.2) * 66 * island * smooth(20, 130, h);
     h += (fbm(x * 0.006, z * 0.006, 3) - 0.5) * 15 * island;
@@ -235,7 +242,6 @@
     return { sea: sea, foams: foams };
   }
 
-  /* ---------- houses & village ---------- */
   function blobShadow(parent, x, y, z, s) {
     var m = new THREE.Mesh(new THREE.PlaneGeometry(s, s),
       new THREE.MeshBasicMaterial({ map: SD.tex.blob, transparent: true, depthWrite: false }));
@@ -245,260 +251,490 @@
     parent.add(m);
   }
 
-  function house(r, litChance) {
-    var g = new THREE.Group();
-    var w = 13 + r() * 9, d = 11 + r() * 7;
-    var floors = r() < 0.3 ? 2 : 1;
+  /* ---------- houses & settlements (v4 rework) ----------
+     Density is the point: a proper harbour town (~68 houses on three
+     streets plus the quay row), four small hamlets, and eight lone
+     slope farms — about a hundred roofs, dense where people live and
+     empty where they don't. Every house part is merged by material
+     into one mesh per material for the whole island, so the town
+     costs ~25 draw calls however many houses it holds. */
+  var HAMLETS = [
+    { x: -620, z: 520, n: 7 },   /* west coast fishing hamlet */
+    { x: 580, z: 380, n: 8 },    /* east valley hamlet */
+    { x: 455, z: 605, n: 6 },    /* harbour-east cottages */
+    { x: -60, z: 85, n: 5 }      /* north valley farmsteads */
+  ];
+  var LONE_FARMS = [
+    [-560, 430], [520, 300], [645, 295], [-705, 375],
+    [465, 175], [-305, 135], [245, 55], [700, 435]
+  ];
+  /* circles the forest must keep clear of */
+  var SETTLEMENT_CLEAR = HAMLETS.map(function (h) { return [h.x, h.z, 105]; })
+    .concat(LONE_FARMS.map(function (f) { return [f[0], f[1], 46]; }));
+
+  function partCollector() {
+    var map = new Map();
+    return {
+      add: function (mat, geo, m) {
+        if (!map.has(mat)) map.set(mat, []);
+        map.get(mat).push({ geo: geo, m: m });
+      },
+      build: function (group) {
+        map.forEach(function (parts, mat) {
+          var mesh = new THREE.Mesh(mergeParts(parts), mat);
+          mesh.castShadow = !mat.transparent;
+          mesh.receiveShadow = !mat.transparent;
+          if (mat.transparent) mesh.renderOrder = 1;
+          group.add(mesh);
+        });
+      }
+    };
+  }
+
+  /* one house, written as merged parts in local space, then placed
+     by matrix M. Returns the chimney-top local position or null. */
+  function houseParts(r, litChance, col, M, farm) {
+    function A(mat, geo, x, y, z, rx, ry, rz, sx, sy, sz) {
+      col.add(mat, geo, M.clone().multiply(mat4(x, y, z, rx, ry, rz, sx, sy, sz)));
+    }
+    var w = 12.5 + r() * 9, d = 10.5 + r() * 7;
+    var floors = r() < 0.32 ? 2 : 1;
     var wallH = floors * 7.5;
     var wallMat = SD.mat.plaster[(r() * SD.mat.plaster.length) | 0];
-    var found = new THREE.Mesh(new THREE.BoxGeometry(w + 1.2, 1.6, d + 1.2), SD.mat.stone);
-    found.position.y = 0.8;
-    g.add(found);
-    var walls = new THREE.Mesh(new THREE.BoxGeometry(w, wallH, d), wallMat);
-    walls.position.y = 1.6 + wallH / 2;
-    walls.castShadow = true; walls.receiveShadow = true;
-    g.add(walls);
-    /* gable roof: two slabs + ridge + gable triangles */
-    var roofH = 4.6 + r() * 2.2, over = 1.5;
+    var roofMat = SD.mat.roofs[(r() * SD.mat.roofs.length) | 0];
+    A(SD.mat.stone, new THREE.BoxGeometry(w + 1.4, 1.8, d + 1.4), 0, 0.9, 0);
+    A(wallMat, new THREE.BoxGeometry(w, wallH, d), 0, 1.8 + wallH / 2, 0);
+    /* corner boards + floor band read as carpentry from the air */
+    [-1, 1].forEach(function (sx) {
+      [-1, 1].forEach(function (sz) {
+        A(SD.mat.trim, new THREE.BoxGeometry(0.55, wallH, 0.55),
+          sx * (w / 2 - 0.1), 1.8 + wallH / 2, sz * (d / 2 - 0.1));
+      });
+    });
+    if (floors === 2) {
+      A(SD.mat.trim, new THREE.BoxGeometry(w + 0.35, 0.5, d + 0.35), 0, 9.3, 0);
+    }
+    /* gable roof, pitch varies house to house */
+    var roofH = 4.2 + r() * 2.8, over = 1.6;
     var slabLen = Math.sqrt(Math.pow(d / 2 + over, 2) + roofH * roofH);
     var ang = Math.atan2(roofH, d / 2 + over);
     [-1, 1].forEach(function (side) {
-      var slab = new THREE.Mesh(new THREE.BoxGeometry(w + over * 2, 0.45, slabLen), SD.mat.roof);
-      slab.position.set(0, 1.6 + wallH + roofH / 2, side * (d / 4 + over / 2));
-      slab.rotation.x = side * ang;
-      slab.castShadow = true;
-      g.add(slab);
+      A(roofMat, new THREE.BoxGeometry(w + over * 2, 0.45, slabLen),
+        0, 1.8 + wallH + roofH / 2, side * (d / 4 + over / 2), side * ang, 0, 0);
+      A(SD.mat.darkWood, new THREE.BoxGeometry(w + over * 2, 0.55, 0.35),
+        0, 1.8 + wallH + 0.1, side * (d / 2 + over - 0.1));
     });
-    var ridge = new THREE.Mesh(new THREE.BoxGeometry(w + over * 2, 0.5, 1.1), SD.mat.roof);
-    ridge.position.y = 1.6 + wallH + roofH + 0.1;
-    g.add(ridge);
+    A(roofMat, new THREE.BoxGeometry(w + over * 2, 0.55, 1.15), 0, 1.8 + wallH + roofH + 0.12, 0);
     [-1, 1].forEach(function (side) {
       var shape = new THREE.Shape();
       shape.moveTo(-d / 2, 0); shape.lineTo(d / 2, 0); shape.lineTo(0, roofH); shape.closePath();
-      var gable = new THREE.Mesh(new THREE.ShapeGeometry(shape), wallMat);
-      gable.rotation.y = side * Math.PI / 2;
-      gable.position.set(side * w / 2, 1.6 + wallH, 0);
-      g.add(gable);
+      A(wallMat, new THREE.ShapeGeometry(shape), side * w / 2, 1.8 + wallH, 0, 0, side * Math.PI / 2, 0);
+      /* round attic window in the gable */
+      A(r() < litChance ? SD.mat.glassLit : SD.mat.glassDark,
+        new THREE.CircleGeometry(0.95, 12), side * (w / 2 + 0.12), 1.8 + wallH + roofH * 0.42, 0,
+        0, side * Math.PI / 2, 0);
     });
-    /* chimney */
-    if (r() < 0.75) {
-      var chim = new THREE.Mesh(new THREE.BoxGeometry(1.7, 5.2, 1.7), SD.mat.brick);
-      chim.position.set((r() - 0.5) * w * 0.55, 1.6 + wallH + roofH - 0.6, (r() - 0.5) * d * 0.3);
-      chim.castShadow = true;
-      g.add(chim);
-      var cap = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.5, 2.2), SD.mat.stone);
-      cap.position.copy(chim.position); cap.position.y += 2.8;
-      g.add(cap);
-      g.userData.chimney = chim;
+    var chimneyTop = null;
+    if (r() < 0.78) {
+      var cx = (r() - 0.5) * w * 0.55, cz = (r() - 0.5) * d * 0.3;
+      var cy = 1.8 + wallH + roofH - 0.4;
+      A(SD.mat.brick, new THREE.BoxGeometry(1.7, 5.4, 1.7), cx, cy, cz);
+      A(SD.mat.stone, new THREE.BoxGeometry(2.25, 0.5, 2.25), cx, cy + 2.9, cz);
+      chimneyTop = new THREE.Vector3(cx, cy + 3.4, cz);
     }
-    /* windows with frame, mullion, sill, shutters */
-    var winGeo = new THREE.BoxGeometry(2.1, 2.7, 0.24);
-    var frameGeo = new THREE.BoxGeometry(2.5, 3.1, 0.16);
+    /* dormer on the street slope */
+    if (floors === 1 && r() < 0.3) {
+      var dx = (r() - 0.5) * w * 0.5;
+      A(wallMat, new THREE.BoxGeometry(3.4, 3.2, 3.4), dx, 1.8 + wallH + roofH * 0.34, d * 0.27);
+      A(roofMat, new THREE.BoxGeometry(4.2, 0.35, 4.0), dx, 1.8 + wallH + roofH * 0.34 + 1.9, d * 0.27, 0.42, 0, 0);
+      A(r() < litChance ? SD.mat.glassLit : SD.mat.glassDark,
+        new THREE.BoxGeometry(1.9, 2.2, 0.22), dx, 1.8 + wallH + roofH * 0.34, d * 0.27 + 1.75);
+    }
     function window_(x, y, z, ry) {
-      var holder = new THREE.Group();
-      var frame = new THREE.Mesh(frameGeo, SD.mat.trim);
-      holder.add(frame);
-      var lit = r() < litChance;
-      var pane = new THREE.Mesh(winGeo, lit ? SD.mat.glassLit : SD.mat.glassDark);
-      pane.position.z = 0.08;
-      holder.add(pane);
-      var mullV = new THREE.Mesh(new THREE.BoxGeometry(0.14, 2.7, 0.1), SD.mat.trim);
-      mullV.position.z = 0.22; holder.add(mullV);
-      var mullH = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.14, 0.1), SD.mat.trim);
-      mullH.position.z = 0.22; holder.add(mullH);
-      var sill = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.3, 0.6), SD.mat.trim);
-      sill.position.set(0, -1.65, 0.2); holder.add(sill);
+      var holder = mat4(x, y, z, 0, ry, 0);
+      function W(mat, geo, lx, ly, lz) {
+        col.add(mat, geo, M.clone().multiply(holder).multiply(mat4(lx, ly, lz)));
+      }
+      W(SD.mat.trim, new THREE.BoxGeometry(2.5, 3.1, 0.16), 0, 0, 0);
+      W(r() < litChance ? SD.mat.glassLit : SD.mat.glassDark,
+        new THREE.BoxGeometry(2.1, 2.7, 0.24), 0, 0, 0.08);
+      W(SD.mat.trim, new THREE.BoxGeometry(0.14, 2.7, 0.1), 0, 0, 0.22);
+      W(SD.mat.trim, new THREE.BoxGeometry(2.1, 0.14, 0.1), 0, 0, 0.22);
+      W(SD.mat.trim, new THREE.BoxGeometry(2.8, 0.3, 0.6), 0, -1.65, 0.2);
       if (r() < 0.55) {
         [-1, 1].forEach(function (s) {
-          var sh = new THREE.Mesh(new THREE.BoxGeometry(1.0, 2.9, 0.12), SD.mat.darkWood);
-          sh.position.set(s * 1.85, 0, 0.1);
-          holder.add(sh);
+          W(SD.mat.darkWood, new THREE.BoxGeometry(1.0, 2.9, 0.12), s * 1.85, 0, 0.1);
         });
       }
-      holder.position.set(x, y, z);
-      holder.rotation.y = ry;
-      g.add(holder);
+      if (r() < 0.3) { /* flower box */
+        W(SD.mat.darkWood, new THREE.BoxGeometry(2.5, 0.55, 0.7), 0, -2.05, 0.35);
+        W(SD.mat.foliage, new THREE.BoxGeometry(2.4, 0.55, 0.6), 0, -1.65, 0.35);
+      }
     }
     var cols = Math.max(2, Math.round(w / 6));
     for (var f = 0; f < floors; f++) {
       for (var ci = 0; ci < cols; ci++) {
         var wx = -w / 2 + (ci + 0.5) * (w / cols);
-        if (f === 0 && ci === (cols >> 1)) continue; /* door slot */
-        window_(wx, 4.6 + f * 7.5, d / 2 + 0.1, 0);
-        if (r() < 0.7) window_(wx, 4.6 + f * 7.5, -d / 2 - 0.1, Math.PI);
+        if (f === 0 && ci === (cols >> 1)) continue;
+        window_(wx, 4.8 + f * 7.5, d / 2 + 0.1, 0);
+        if (r() < 0.72) window_(wx, 4.8 + f * 7.5, -d / 2 - 0.1, Math.PI);
+      }
+      if (r() < 0.6) window_(w / 2 + 0.1, 4.8 + f * 7.5, 0, Math.PI / 2);
+      if (r() < 0.6) window_(-w / 2 - 0.1, 4.8 + f * 7.5, 0, -Math.PI / 2);
+    }
+    /* door, porch, step */
+    A(SD.mat.darkWood, new THREE.BoxGeometry(2.6, 4.6, 0.3), 0, 4.1, d / 2 + 0.12);
+    A(SD.mat.trim, new THREE.BoxGeometry(3.1, 0.45, 0.4), 0, 6.55, d / 2 + 0.14);
+    A(SD.mat.stone, new THREE.BoxGeometry(3.6, 0.55, 1.8), 0, 1.95, d / 2 + 0.9);
+    A(roofMat, new THREE.BoxGeometry(6.6, 0.35, 3.8), 0, 7.1, d / 2 + 1.8, 0.32, 0, 0);
+    [-2.9, 2.9].forEach(function (px) {
+      A(SD.mat.wood, new THREE.CylinderGeometry(0.22, 0.26, 5.6, 6), px, 4.4, d / 2 + 3.3);
+    });
+    if (r() < litChance + 0.15) { /* porch lamp */
+      A(SD.mat.glassLit, new THREE.SphereGeometry(0.42, 8, 6), 2.1, 6.1, d / 2 + 0.55);
+    }
+    /* annex / barn wing */
+    if (r() < (farm ? 0.72 : 0.34)) {
+      var aw = 6 + r() * 4.5, ah = 5.6;
+      var ax = w / 2 + aw / 2 - 0.4;
+      A(farm ? SD.mat.wood : wallMat, new THREE.BoxGeometry(aw, ah, d * 0.82), ax, 1.8 + ah / 2, 0);
+      A(roofMat, new THREE.BoxGeometry(aw + 1.5, 0.4, d * 0.82 + 1.5), ax, 1.8 + ah + 0.7, 0, 0, 0, -0.17);
+      A(SD.mat.darkWood, new THREE.BoxGeometry(3.2, 4.2, 0.28), ax, 3.9, d * 0.41 + 0.12);
+    }
+    /* front garden: picket fence with a gate gap, path, hedge, beds */
+    var fz = d / 2 + 7.5, fw = w / 2 + 4.5;
+    for (var px2 = -fw; px2 <= fw; px2 += 2.15) {
+      if (Math.abs(px2) < 2.4) continue;
+      A(SD.mat.trim, new THREE.BoxGeometry(0.3, 2.7, 0.3), px2, 1.55, fz);
+    }
+    [-fw, fw].forEach(function (sideX) {
+      A(SD.mat.trim, new THREE.BoxGeometry(fw - 2.2, 0.32, 0.18),
+        sideX > 0 ? (2.2 + fw) / 2 : -(2.2 + fw) / 2, 2.35, fz);
+      A(SD.mat.trim, new THREE.BoxGeometry(0.3, 2.7, 7.5), sideX, 1.55, d / 2 + 3.75);
+    });
+    A(SD.mat.dirt, new THREE.PlaneGeometry(3.2, 7.6), 0, 0.32, d / 2 + 3.8, -Math.PI / 2, 0, 0);
+    if (r() < 0.75) {
+      A(SD.mat.crop, new THREE.PlaneGeometry(w * 0.52, 5.6),
+        -w * 0.22, 0.3, d / 2 + 4.4, -Math.PI / 2, 0, 0);
+    }
+    if (r() < 0.65) {
+      A(SD.mat.foliage, new THREE.SphereGeometry(2.5, 8, 6),
+        w * 0.34, 1.7, d / 2 + 4.6, 0, r() * 3, 0, 1.25, 0.72, 1);
+    }
+    /* woodpile + barrels by the wall */
+    if (r() < 0.55) {
+      for (var li = 0; li < 6; li++) {
+        A(SD.mat.wood, new THREE.CylinderGeometry(0.62, 0.62, 4.6, 6),
+          -w / 2 - 1.6, 1.1 + (li > 2 ? 1.15 : 0), -2 + (li % 3) * 1.35, 0, 0, Math.PI / 2);
       }
     }
-    /* door + porch */
-    var door = new THREE.Mesh(new THREE.BoxGeometry(2.6, 4.6, 0.3), SD.mat.darkWood);
-    door.position.set(0, 3.9, d / 2 + 0.12);
-    g.add(door);
-    var porchRoof = new THREE.Mesh(new THREE.BoxGeometry(6.4, 0.35, 3.6), SD.mat.roof);
-    porchRoof.position.set(0, 6.9, d / 2 + 1.7);
-    porchRoof.rotation.x = 0.32;
-    porchRoof.castShadow = true;
-    g.add(porchRoof);
-    [-2.8, 2.8].forEach(function (px) {
-      var post = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 5.4, 6), SD.mat.wood);
-      post.position.set(px, 4.2, d / 2 + 3.1);
-      g.add(post);
-    });
-    /* annex */
-    if (r() < 0.34) {
-      var aw = 6 + r() * 4, ah = 5.5;
-      var annex = new THREE.Mesh(new THREE.BoxGeometry(aw, ah, d * 0.8), wallMat);
-      annex.position.set(w / 2 + aw / 2 - 0.4, 1.6 + ah / 2, 0);
-      annex.castShadow = true;
-      g.add(annex);
-      var aroof = new THREE.Mesh(new THREE.BoxGeometry(aw + 1.4, 0.4, d * 0.8 + 1.4), SD.mat.roof);
-      aroof.position.set(w / 2 + aw / 2 - 0.4, 1.6 + ah + 0.6, 0);
-      aroof.rotation.z = -0.18;
-      g.add(aroof);
+    if (r() < 0.45) {
+      A(SD.mat.wood, new THREE.CylinderGeometry(1.15, 1.3, 2.9, 9), w / 2 + 2.2, 1.65, d / 2 - 1.5);
     }
-    g.userData.w = w; g.userData.d = d;
-    return g;
+    return chimneyTop;
+  }
+
+  /* harbour warehouse: stone base, board walls, big sliding door */
+  function warehouseParts(r, litChance, col, M) {
+    function A(mat, geo, x, y, z, rx, ry, rz) {
+      col.add(mat, geo, M.clone().multiply(mat4(x, y, z, rx, ry, rz)));
+    }
+    var w = 30 + r() * 10, d = 19 + r() * 5, wallH = 11;
+    var roofMat = SD.mat.roofs[(r() * SD.mat.roofs.length) | 0];
+    A(SD.mat.stone, new THREE.BoxGeometry(w + 1.4, 2, d + 1.4), 0, 1, 0);
+    A(SD.mat.wood, new THREE.BoxGeometry(w, wallH, d), 0, 2 + wallH / 2, 0);
+    var roofH = 6.4, over = 1.8;
+    var slabLen = Math.sqrt(Math.pow(d / 2 + over, 2) + roofH * roofH);
+    var ang = Math.atan2(roofH, d / 2 + over);
+    [-1, 1].forEach(function (side) {
+      A(roofMat, new THREE.BoxGeometry(w + over * 2, 0.5, slabLen),
+        0, 2 + wallH + roofH / 2, side * (d / 4 + over / 2), side * ang, 0, 0);
+      var shape = new THREE.Shape();
+      shape.moveTo(-d / 2, 0); shape.lineTo(d / 2, 0); shape.lineTo(0, roofH); shape.closePath();
+      A(SD.mat.wood, new THREE.ShapeGeometry(shape), side * w / 2, 2 + wallH, 0, 0, side * Math.PI / 2, 0);
+    });
+    A(roofMat, new THREE.BoxGeometry(w + over * 2, 0.6, 1.2), 0, 2 + wallH + roofH + 0.12, 0);
+    A(SD.mat.darkWood, new THREE.BoxGeometry(11, 8.6, 0.4), -w * 0.18, 6.2, d / 2 + 0.22);
+    for (var rib = 0; rib < 5; rib++) {
+      A(SD.mat.wood, new THREE.BoxGeometry(11, 0.4, 0.25), -w * 0.18, 2.8 + rib * 1.8, d / 2 + 0.5);
+    }
+    A(SD.mat.trim, new THREE.BoxGeometry(13, 2.1, 0.35), w * 0.16, 11.4, d / 2 + 0.25);
+    for (var wi = 0; wi < 3; wi++) {
+      A(r() < litChance ? SD.mat.glassLit : SD.mat.glassDark,
+        new THREE.BoxGeometry(2.4, 3, 0.25), w * 0.08 + wi * 5.2, 7.6, d / 2 + 0.18);
+    }
+    for (var ci = 0; ci < 5; ci++) {
+      A(SD.mat.wood, new THREE.BoxGeometry(4.2, 4.2, 4.2),
+        -w / 2 + 3 + ci * 4.8, 2.3 + (ci === 3 ? 4.2 : 0), d / 2 + 4.4, 0, r() * 0.7, 0);
+    }
+    for (var bi = 0; bi < 4; bi++) {
+      A(SD.mat.planeTeal, new THREE.CylinderGeometry(1.55, 1.55, 4.3, 10),
+        w / 2 - 3 - bi * 3.9, 2.35, d / 2 + 4.2);
+    }
   }
 
   function buildVillage(scene, sunset) {
     var r = SD.rng(20261220);
     var group = new THREE.Group();
+    var col = partCollector();
     var smokeSources = [];
+    var blobMat = new THREE.MeshBasicMaterial({
+      map: SD.tex.blob, transparent: true, depthWrite: false
+    });
     var spots = [];
-    /* two streets of houses on the shelf above the runway */
-    for (var i = 0; i < 34; i++) {
-      var row = i % 2;
-      var x = -330 + (i >> 1) * 42 + (r() - 0.5) * 14;
-      var z = row ? 468 + (r() - 0.5) * 16 : 392 + (r() - 0.5) * 16;
-      spots.push([x, z, row ? Math.PI : 0]);
+    function trySpot(x, z, ry, scale, farm, minDist) {
+      for (var i = 0; i < spots.length; i++) {
+        var dx = spots[i][0] - x, dz = spots[i][1] - z;
+        if (dx * dx + dz * dz < minDist * minDist) return false;
+      }
+      spots.push([x, z, ry, scale || 1, !!farm]);
+      return true;
     }
-    for (var j = 0; j < 10; j++) { /* harbour cottages */
-      spots.push([-300 + j * 62 + (r() - 0.5) * 18, 668 + (r() - 0.5) * 22, Math.PI + (r() - 0.5) * 0.4]);
+    /* --- harbour town: two main streets, a back lane, the quay row --- */
+    var xi, x;
+    for (xi = 0; xi < 20; xi++) {
+      x = -342 + xi * 36 + (r() - 0.5) * 7;
+      if (Math.abs(x + 260) > 24 && Math.abs(x - 150) > 24 && Math.abs(x - 96) > 34) {
+        trySpot(x, 392 + (r() - 0.5) * 9, 0, 1, false, 31);
+      }
+      x = -342 + xi * 36 + 17 + (r() - 0.5) * 7;
+      if (Math.abs(x + 260) > 24 && Math.abs(x - 150) > 24) {
+        trySpot(x, 468 + (r() - 0.5) * 9, Math.PI, 1, false, 31);
+      }
     }
-    spots.forEach(function (s) {
-      var h = house(r, sunset ? 0.72 : 0.42);
-      var y = heightAt(s[0], s[1]);
-      h.position.set(s[0], y - 0.4, s[1]);
-      h.rotation.y = s[2] + (r() - 0.5) * 0.22;
-      group.add(h);
-      blobShadow(group, s[0], y + 0.25, s[1], 30);
-      if (h.userData.chimney && smokeSources.length < 9 && r() < 0.6) {
-        var wp = new THREE.Vector3();
-        h.updateMatrixWorld(true);
-        h.userData.chimney.getWorldPosition(wp);
-        smokeSources.push(wp.add(new THREE.Vector3(0, 3.2, 0)));
+    for (xi = 0; xi < 14; xi++) { /* back lane, smaller cottages */
+      x = -312 + xi * 48 + (r() - 0.5) * 12;
+      if (Math.abs(x + 260) > 26 && Math.abs(x - 150) > 26) {
+        trySpot(x, 336 + (r() - 0.5) * 12, 0, 0.88, false, 38);
+      }
+    }
+    for (xi = 0; xi < 15; xi++) { /* quay row facing the harbour road */
+      x = -322 + xi * 46 + (r() - 0.5) * 10;
+      trySpot(x, 668 + (r() - 0.5) * 10, Math.PI, 0.96, false, 38);
+    }
+    /* cross-lane houses west of the strip */
+    trySpot(-294, 492, Math.PI / 2, 0.95, false, 34);
+    trySpot(-226, 492, -Math.PI / 2, 0.95, false, 34);
+    trySpot(-294, 612, Math.PI / 2, 0.95, false, 34);
+    trySpot(-226, 612, -Math.PI / 2, 0.95, false, 34);
+    /* --- hamlets: a ring of cottages around a green --- */
+    HAMLETS.forEach(function (h) {
+      for (var i = 0; i < h.n; i++) {
+        var a = (i / h.n) * Math.PI * 2 + r() * 0.55;
+        var rad = 36 + r() * 24;
+        var hx = h.x + Math.cos(a) * rad, hz = h.z + Math.sin(a) * rad * 0.82;
+        if (heightAt(hx, hz) < 2.5) continue;
+        trySpot(hx, hz, Math.atan2(h.x - hx, h.z - hz), 0.86 + r() * 0.16, r() < 0.4, 36);
       }
     });
-    /* church with clock tower */
-    var church = new THREE.Group();
-    var nave = new THREE.Mesh(new THREE.BoxGeometry(20, 13, 34), SD.mat.plaster[6]);
-    nave.position.y = 8; nave.castShadow = true;
-    church.add(nave);
-    [-1, 1].forEach(function (side) {
-      var slab = new THREE.Mesh(new THREE.BoxGeometry(13.5, 0.5, 37), SD.mat.roof);
-      slab.position.set(side * 5.4, 17.6, 0);
-      slab.rotation.z = -side * 0.72;
-      slab.castShadow = true;
-      church.add(slab);
+    /* --- lone slope farms --- */
+    LONE_FARMS.forEach(function (f) {
+      trySpot(f[0], f[1], r() * Math.PI * 2, 0.95 + r() * 0.18, true, 60);
     });
-    var tower = new THREE.Mesh(new THREE.BoxGeometry(9, 30, 9), SD.mat.plaster[6]);
-    tower.position.set(0, 16.5, 20);
-    tower.castShadow = true;
-    church.add(tower);
-    var spire = new THREE.Mesh(new THREE.ConeGeometry(6.4, 13, 4), SD.mat.roof);
-    spire.position.set(0, 38, 20);
-    spire.rotation.y = Math.PI / 4;
-    church.add(spire);
-    var clock = new THREE.Mesh(new THREE.CircleGeometry(2.6, 24),
-      new THREE.MeshStandardMaterial({ color: 0xf4ecd8, emissive: 0xffdf9e, emissiveIntensity: sunset ? 0.9 : 0.25 }));
-    clock.position.set(0, 26, 24.6);
-    church.add(clock);
-    var arch = new THREE.Mesh(new THREE.BoxGeometry(3.4, 7.5, 0.4), sunset ? SD.mat.glassLit : SD.mat.glassDark);
-    arch.position.set(0, 8, 17.2);
-    church.add(arch);
-    church.position.set(96, heightAt(96, 428) - 0.4, 428);
-    church.rotation.y = Math.PI;
-    group.add(church);
-    blobShadow(group, 96, heightAt(96, 428) + 0.25, 428, 52);
 
-    /* roads */
-    function road(x, z, w, d, ry) {
-      var m = new THREE.Mesh(new THREE.PlaneGeometry(w, d), SD.mat.asphalt);
+    var lit = sunset ? 0.72 : 0.42;
+    spots.forEach(function (s, idx) {
+      var y = heightAt(s[0], s[1]);
+      var M = mat4(s[0], y - 0.5, s[1], 0, s[2] + (r() - 0.5) * 0.16, 0, s[3], s[3], s[3]);
+      var chim = houseParts(r, lit, col, M, s[4]);
+      col.add(blobMat, new THREE.PlaneGeometry(36 * s[3], 36 * s[3]),
+        mat4(s[0], y + 0.28, s[1], -Math.PI / 2, 0, 0));
+      if (chim && smokeSources.length < 12 && idx % 7 === 0) {
+        smokeSources.push(chim.clone().applyMatrix4(M));
+      }
+    });
+    /* warehouses anchoring both ends of the quay */
+    [[-392, 662, Math.PI], [398, 656, Math.PI], [300, 706, Math.PI]].forEach(function (wp) {
+      var wy = heightAt(wp[0], wp[1]);
+      warehouseParts(r, lit, col, mat4(wp[0], wy - 0.5, wp[1], 0, wp[2], 0));
+      col.add(blobMat, new THREE.PlaneGeometry(56, 56),
+        mat4(wp[0], wy + 0.28, wp[1], -Math.PI / 2, 0, 0));
+    });
+
+    /* --- church with clock tower on the main street --- */
+    (function church() {
+      var cx = 96, cz = 428, cy = heightAt(cx, cz) - 0.4;
+      var M = mat4(cx, cy, cz, 0, Math.PI, 0);
+      function A(mat, geo, x, y, z, rx, ry, rz) {
+        col.add(mat, geo, M.clone().multiply(mat4(x, y, z, rx, ry, rz)));
+      }
+      A(SD.mat.stone, new THREE.BoxGeometry(22, 2, 36), 0, 1, 0);
+      A(SD.mat.plaster[6], new THREE.BoxGeometry(20, 13, 34), 0, 8.5, 0);
+      [-1, 1].forEach(function (side) {
+        A(SD.mat.roofs[1], new THREE.BoxGeometry(13.5, 0.5, 37), side * 5.4, 18.1, 0, 0, 0, -side * 0.72);
+        for (var wi = 0; wi < 4; wi++) {
+          A(lit > 0.5 ? SD.mat.glassLit : SD.mat.glassDark,
+            new THREE.BoxGeometry(0.3, 6.4, 2.6), side * 10.15, 9.5, -12 + wi * 8);
+          A(SD.mat.trim, new THREE.BoxGeometry(0.22, 7, 3.2), side * 10.08, 9.5, -12 + wi * 8);
+        }
+      });
+      A(SD.mat.plaster[6], new THREE.BoxGeometry(9, 30, 9), 0, 17, 20);
+      A(SD.mat.roofs[1], new THREE.ConeGeometry(6.6, 13, 4), 0, 38.5, 20, 0, Math.PI / 4, 0);
+      A(SD.mat.darkWood, new THREE.BoxGeometry(3.6, 7.6, 0.4), 0, 5.8, 24.7);
+      col.add(blobMat, new THREE.PlaneGeometry(54, 54),
+        mat4(cx, cy + 0.68, cz, -Math.PI / 2, 0, 0));
+      var clock = new THREE.Mesh(new THREE.CircleGeometry(2.6, 24),
+        new THREE.MeshStandardMaterial({
+          color: 0xf4ecd8, emissive: 0xffdf9e, emissiveIntensity: sunset ? 0.9 : 0.25
+        }));
+      clock.position.set(cx, cy + 26.5, cz - 24.6);
+      clock.rotation.y = Math.PI;
+      group.add(clock);
+    })();
+
+    /* --- roads: paved town streets, dirt spurs to the hamlets --- */
+    function road(x, z, w, d, mat) {
+      var m = new THREE.Mesh(new THREE.PlaneGeometry(w, d), mat || SD.mat.asphalt);
       m.rotation.x = -Math.PI / 2;
-      m.rotation.z = ry || 0;
-      m.position.set(x, heightAt(x, z) + 0.32, z);
+      m.position.set(x, heightAt(x, z) + 0.34, z);
       m.receiveShadow = true;
       group.add(m);
     }
-    road(-40, 430, 760, 15);
-    road(-40, 640, 700, 13);
+    function roadPath(pts, width, mat) {
+      for (var i = 0; i < pts.length - 1; i++) {
+        var ax = pts[i][0], az = pts[i][1], bx = pts[i + 1][0], bz = pts[i + 1][1];
+        var len = Math.hypot(bx - ax, bz - az);
+        var segs = Math.max(1, Math.round(len / 42));
+        for (var s = 0; s < segs; s++) {
+          var t0 = s / segs, t1 = (s + 1) / segs;
+          var mx = ax + (bx - ax) * (t0 + t1) / 2, mz = az + (bz - az) * (t0 + t1) / 2;
+          var seg = new THREE.Mesh(
+            new THREE.PlaneGeometry(len / segs + 3, width), mat || SD.mat.dirt);
+          seg.rotation.set(-Math.PI / 2, 0, -Math.atan2(bz - az, bx - ax));
+          seg.position.set(mx, heightAt(mx, mz) + 0.42, mz);
+          seg.receiveShadow = true;
+          group.add(seg);
+        }
+      }
+    }
+    road(-20, 430, 800, 15);
+    road(-20, 640, 820, 13);
+    road(-20, 362, 700, 10, SD.mat.dirt);
     road(150, 535, 13, 230);
     road(-260, 535, 13, 230);
-    /* street lamps with warm glow */
+    roadPath([[-400, 430], [-500, 472], [-588, 512]], 9);
+    roadPath([[380, 430], [486, 402], [548, 384]], 9);
+    roadPath([[-120, 340], [-92, 224], [-64, 122]], 8);
+    roadPath([[360, 640], [424, 622]], 9);
+    roadPath([[-380, 640], [-520, 584], [-596, 540]], 8);
+
+    /* --- street lamps: main street, quay, back lane, hamlet greens --- */
     var lampGlowMat = new THREE.MeshBasicMaterial({
       map: SD.tex.blob, transparent: true, depthWrite: false,
       color: 0xffc37a, blending: THREE.AdditiveBlending, opacity: sunset ? 0.9 : 0.35
     });
-    for (var li = 0; li < 12; li++) {
-      var lx = -360 + li * 66, lz = 430 + (li % 2 ? 11 : -11);
+    var bulbMat = new THREE.MeshStandardMaterial({
+      color: 0x443311, emissive: 0xffb75e, emissiveIntensity: 2.4
+    });
+    function lamp(lx, lz) {
       var ly = heightAt(lx, lz);
-      var pole = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.3, 11, 6), SD.mat.metal);
-      pole.position.set(lx, ly + 5.5, lz);
-      group.add(pole);
-      var bulb = new THREE.Mesh(new THREE.SphereGeometry(0.75, 10, 8),
-        new THREE.MeshStandardMaterial({ color: 0x443311, emissive: 0xffb75e, emissiveIntensity: 2.4 }));
-      bulb.position.set(lx, ly + 11.2, lz);
-      group.add(bulb);
+      col.add(SD.mat.metal, new THREE.CylinderGeometry(0.22, 0.32, 11, 6),
+        mat4(lx, ly + 5.5, lz));
+      col.add(bulbMat, new THREE.SphereGeometry(0.75, 10, 8), mat4(lx, ly + 11.2, lz));
       var glow = new THREE.Sprite(lampGlowMat);
       glow.scale.set(11, 11, 1);
-      glow.position.copy(bulb.position);
+      glow.position.set(lx, ly + 11.2, lz);
       group.add(glow);
     }
-    /* power poles + sagging cables along the main street */
-    var cablePts = [];
-    for (var pi = 0; pi < 9; pi++) {
-      var px = -340 + pi * 82, pz = 414, py = heightAt(px, pz);
-      var pp = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.42, 17, 6), SD.mat.darkWood);
-      pp.position.set(px, py + 8.5, pz);
-      pp.castShadow = true;
-      group.add(pp);
-      var cross = new THREE.Mesh(new THREE.BoxGeometry(6.4, 0.4, 0.4), SD.mat.darkWood);
-      cross.position.set(px, py + 16.2, pz);
-      group.add(cross);
-      cablePts.push(new THREE.Vector3(px, py + 16.2, pz));
-    }
+    for (var li = 0; li < 13; li++) lamp(-384 + li * 64, 430 + (li % 2 ? 11 : -11));
+    for (li = 0; li < 11; li++) lamp(-340 + li * 68, 640 + (li % 2 ? -10 : 10));
+    for (li = 0; li < 7; li++) lamp(-300 + li * 100, 362 + (li % 2 ? 8 : -8));
+    HAMLETS.forEach(function (h) { lamp(h.x, h.z); });
+
+    /* --- power poles + sagging cables, main street and quay --- */
     var cableMat = new THREE.LineBasicMaterial({ color: 0x22262a, transparent: true, opacity: 0.75 });
-    [-2.8, 2.8].forEach(function (off) {
+    function powerLine(z, x0, x1, step) {
       var pts = [];
-      for (var ci = 0; ci < cablePts.length - 1; ci++) {
-        for (var s2 = 0; s2 <= 8; s2++) {
-          var t = s2 / 8;
-          var p = cablePts[ci].clone().lerp(cablePts[ci + 1], t);
-          p.x += off; p.y -= Math.sin(t * Math.PI) * 2.6;
-          pts.push(p);
-        }
+      for (var px = x0; px <= x1; px += step) {
+        var py = heightAt(px, z);
+        col.add(SD.mat.darkWood, new THREE.CylinderGeometry(0.32, 0.44, 17, 6),
+          mat4(px, py + 8.5, z));
+        col.add(SD.mat.darkWood, new THREE.BoxGeometry(6.4, 0.4, 0.4),
+          mat4(px, py + 16.2, z));
+        pts.push(new THREE.Vector3(px, py + 16.2, z));
       }
-      group.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), cableMat));
+      [-2.8, 2.8].forEach(function (off) {
+        var line = [];
+        for (var ci = 0; ci < pts.length - 1; ci++) {
+          for (var s = 0; s <= 8; s++) {
+            var t = s / 8;
+            var p = pts[ci].clone().lerp(pts[ci + 1], t);
+            p.x += off; p.y -= Math.sin(t * Math.PI) * 2.6;
+            line.push(p);
+          }
+        }
+        group.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(line), cableMat));
+      });
+    }
+    powerLine(414, -372, 372, 82);
+    powerLine(626, -340, 340, 85);
+
+    /* --- parked cars along the streets --- */
+    var carMats = [SD.mat.planeTeal, SD.mat.planeAccent, SD.mat.trim, SD.mat.plaster[9]];
+    [[-210, 421, 0], [-64, 439, Math.PI], [238, 421, 0], [318, 439, Math.PI],
+     [-168, 632, 0], [92, 648, Math.PI], [262, 632, 0]].forEach(function (cp, ci) {
+      var cy = heightAt(cp[0], cp[1]);
+      var M = mat4(cp[0], cy + 0.4, cp[1], 0, cp[2], 0);
+      function A(mat, geo, x, y, z, rx, ry, rz) {
+        col.add(mat, geo, M.clone().multiply(mat4(x, y, z, rx, ry, rz)));
+      }
+      A(carMats[ci % carMats.length], new THREE.BoxGeometry(11.5, 2.6, 5.2), 0, 2.1, 0);
+      A(SD.mat.glassDark, new THREE.BoxGeometry(6.2, 2.3, 4.7), -0.4, 4.4, 0);
+      A(carMats[ci % carMats.length], new THREE.BoxGeometry(6.6, 0.5, 5), -0.4, 5.75, 0);
+      [[-3.8, -2.45], [3.8, -2.45], [-3.8, 2.45], [3.8, 2.45]].forEach(function (wp) {
+        A(SD.mat.tyre, new THREE.CylinderGeometry(1.25, 1.25, 0.9, 12),
+          wp[0], 1.25, wp[1], Math.PI / 2, 0, 0);
+      });
+      A(SD.mat.glassLit, new THREE.BoxGeometry(0.4, 0.8, 3.6), 5.8, 2.3, 0);
     });
-    /* fields */
+
+    /* --- fields north of the back lane + hamlet plots --- */
     for (var fi = 0; fi < 7; fi++) {
-      var fx = -420 + fi * 118 + (r() - 0.5) * 30, fz = 300 + (r() - 0.5) * 40;
-      var field = new THREE.Mesh(new THREE.PlaneGeometry(96, 62), SD.mat.crop);
+      var fx = -420 + fi * 118 + (r() - 0.5) * 30, fz = 252 + (r() - 0.5) * 36;
+      var field = new THREE.Mesh(new THREE.PlaneGeometry(96, 58), SD.mat.crop);
       field.rotation.x = -Math.PI / 2;
       field.rotation.z = (r() - 0.5) * 0.24;
-      field.position.set(fx, heightAt(fx, fz) + 0.4, fz);
+      field.position.set(fx, heightAt(fx, fz) + 0.42, fz);
       field.receiveShadow = true;
       group.add(field);
     }
-    /* harbour: pier + sailboats */
-    var pier = new THREE.Mesh(new THREE.BoxGeometry(150, 2.2, 13), SD.mat.wood);
-    pier.position.set(-60, 2.2, 742);
+    HAMLETS.forEach(function (h) {
+      var plot = new THREE.Mesh(new THREE.PlaneGeometry(64, 44), SD.mat.crop);
+      plot.rotation.x = -Math.PI / 2;
+      plot.rotation.z = r() * 0.8;
+      var px3 = h.x + 78, pz3 = h.z + 34;
+      plot.position.set(px3, heightAt(px3, pz3) + 0.42, pz3);
+      plot.receiveShadow = true;
+      group.add(plot);
+    });
+
+    /* --- harbour: longer pier, posts, crates, more boats --- */
+    var pier = new THREE.Mesh(new THREE.BoxGeometry(210, 2.2, 13), SD.mat.wood);
+    pier.position.set(-40, 2.2, 744);
     pier.castShadow = true;
     group.add(pier);
-    for (var bi = 0; bi < 5; bi++) {
+    for (var ppi = 0; ppi < 9; ppi++) {
+      col.add(SD.mat.darkWood, new THREE.CylinderGeometry(0.55, 0.65, 7, 6),
+        mat4(-138 + ppi * 24.5, 0.4, 749.5));
+      col.add(SD.mat.darkWood, new THREE.CylinderGeometry(0.55, 0.65, 7, 6),
+        mat4(-138 + ppi * 24.5, 0.4, 738.5));
+    }
+    for (var pci = 0; pci < 7; pci++) {
+      col.add(SD.mat.wood, new THREE.BoxGeometry(4.2, 4.2, 4.2),
+        mat4(-128 + pci * 26 + (r() - 0.5) * 8, 5.4, 744 + (r() - 0.5) * 5, 0, r() * 0.8, 0));
+    }
+    var boats = [];
+    for (var bi = 0; bi < 9; bi++) {
       var boat = new THREE.Group();
-      var hull = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 1.1, 13, 8), SD.mat.planeAccent);
+      var hull = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 1.1, 13, 8),
+        bi % 3 === 0 ? SD.mat.planeTeal : SD.mat.planeAccent);
       hull.rotation.z = Math.PI / 2;
       hull.scale.z = 0.55;
+      hull.castShadow = true;
       boat.add(hull);
+      var cabin = new THREE.Mesh(new THREE.BoxGeometry(4.4, 2.6, 3.4), SD.mat.trim);
+      cabin.position.set(-2.4, 2.2, 0);
+      boat.add(cabin);
       var mast = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.2, 15, 5), SD.mat.darkWood);
       mast.position.y = 7;
       boat.add(mast);
@@ -508,15 +744,18 @@
         new THREE.MeshStandardMaterial({ color: 0xf2ead6, side: THREE.DoubleSide, roughness: 0.9 }));
       sail.position.set(0.3, 1.6, 0);
       boat.add(sail);
-      boat.position.set(-150 + bi * 52 + (r() - 0.5) * 16, 1.1, 772 + (r() - 0.5) * 36);
+      boat.position.set(-190 + bi * 46 + (r() - 0.5) * 18, 1.1, 776 + (r() - 0.5) * 40);
       boat.rotation.y = r() * 6.3;
       boat.userData.bobPhase = r() * 6.3;
       group.add(boat);
-      (group.userData.boats = group.userData.boats || []).push(boat);
+      boats.push(boat);
     }
+
+    col.build(group);
     scene.add(group);
-    return { group: group, smokeSources: smokeSources, boats: group.userData.boats || [] };
+    return { group: group, smokeSources: smokeSources, boats: boats, houseCount: spots.length };
   }
+
 
   /* ---------- lighthouse ---------- */
   function buildLighthouse(scene, sunset) {
@@ -839,6 +1078,11 @@
       if (Math.abs(z - RUNWAY.z) < 74 && Math.abs(x) < 400) return false;   /* strip */
       if (z > 300 && z < 740 && x > -480 && x < 480) return false;          /* village */
       if (x > 520 && z > 380 && z < 580) return false;                       /* harbour */
+      for (var ci = 0; ci < SETTLEMENT_CLEAR.length; ci++) {
+        var c = SETTLEMENT_CLEAR[ci];
+        var dx = x - c[0], dz = z - c[1];
+        if (dx * dx + dz * dz < c[2] * c[2]) return false;                   /* hamlets/farms */
+      }
       return true;
     }
     function scatter(count, accept) {
@@ -1121,6 +1365,9 @@
     return rings;
   }
 
+  SD.mergeParts = mergeParts;
+  SD.mat4 = mat4;
+
   SD.buildWorld = function (scene, sunset) {
     buildSky(scene, sunset);
     buildTerrain(scene);
@@ -1128,6 +1375,7 @@
     var village = buildVillage(scene, sunset);
     var lighthouse = buildLighthouse(scene, sunset);
     var runway = buildRunway(scene, sunset);
+    var landmarks = SD.buildLandmarks ? SD.buildLandmarks(scene, sunset) : null;
     buildVegetation(scene);
     var atmo = buildAtmosphere(scene, village.smokeSources);
     var rings = buildRings(scene);
@@ -1175,6 +1423,7 @@
         rings.forEach(function (ring, i) {
           ring.rotation.z = Math.sin(t * 0.7 + i) * 0.02;
         });
+        if (landmarks) landmarks.update(t, dt);
       },
       setRingState: function (index, state) {
         rings.forEach(function (ring, i) {

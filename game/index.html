@@ -105,6 +105,9 @@
   <div class="row"><span class="k">Airspeed</span><span class="v" id="speed">0 kt</span></div>
   <div class="row"><span class="k">Heading</span><span class="v" id="heading">000°</span></div>
   <div class="row"><span class="k">Next ring</span><span class="v" id="ringDist">— m</span></div>
+  <div class="row"><span class="k">V/S · Terrain</span><span class="v" id="vspeed">0 fpm</span></div>
+  <div class="row"><span class="k">GPS · Wind</span><span class="v" id="gps">—</span></div>
+  <div class="row"><span class="k">Phase · Flap/Gear</span><span class="v" id="phase">PARKED</span></div>
   <div id="compass"><div id="compassStrip"></div></div>
 </div>
 
@@ -121,7 +124,12 @@
 <div id="ringArrow"><div class="tri"></div></div>
 <div id="banner"></div>
 <div id="warn">STALL</div>
-<div id="help"><b>W/S</b> throttle &nbsp; <b>←→↑↓</b> / <b>A D</b> steer &nbsp; <b>Shift</b> boost &nbsp; <b>C</b> camera &nbsp; <b>R</b> restart</div>
+<div id="atc" class="panel" style="left:16px;top:238px;max-width:340px;font-size:13px;line-height:1.45;color:#bfe3c8">ATC: Sable Dawn, cleared for the mail run.</div>
+<canvas id="minimap" width="190" height="190" class="panel" style="right:16px;top:150px;padding:6px"></canvas>
+<div id="bigmap" style="position:fixed;inset:0;z-index:15;display:none;align-items:center;justify-content:center;background:rgba(4,12,22,.72)">
+  <canvas id="bigmapCanvas" width="760" height="760" style="max-width:92vw;max-height:92vh;background:#10283c;border:1px solid rgba(255,214,150,.5);border-radius:14px"></canvas>
+</div>
+<div id="help"><b>W/S</b> throttle <b>A/D</b> bank <b>Q/E</b> rudder <b>F</b> flaps <b>G</b> gear <b>B</b> brake <b>P</b> autopilot <b>C</b> camera <b>T</b> time <b>Y</b> weather <b>M</b> map <b>N</b> mute <b>R</b> restart</div>
 
 <div id="overlay">
   <div id="card">
@@ -144,6 +152,7 @@
 <script src="vendor/three.min.js"></script>
 <script src="src/textures.js"></script>
 <script src="src/world.js"></script>
+<script src="src/landmarks.js"></script>
 <script src="src/aircraft.js"></script>
 <script src="src/main.js"></script>
 </body>
