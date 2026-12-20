@@ -38,7 +38,7 @@
     return t * t * (3 - 2 * t);
   }
 
-  var RUNWAY = { x: 0, z: 560, len: 560, wid: 44, h: 7 };
+  var RUNWAY = { x: 0, z: 560, len: 720, wid: 58, h: 7 };
   SD.RUNWAY = RUNWAY;
 
   function rawHeight(x, z) {
@@ -68,7 +68,7 @@
     var h = rawHeight(x, z);
     /* flatten the airfield bench and the village shelf */
     var rx = Math.abs(x - RUNWAY.x), rz = Math.abs(z - RUNWAY.z);
-    var flatR = smooth(360, 250, rx) * smooth(120, 55, rz);
+    var flatR = smooth(480, 360, rx) * smooth(165, 80, rz);
     h = h * (1 - flatR) + RUNWAY.h * flatR;
     var vx = Math.abs(x + 40), vz = Math.abs(z - 415);
     var flatV = smooth(430, 300, vx) * smooth(130, 70, vz);
@@ -261,12 +261,12 @@
   var HAMLETS = [
     { x: -620, z: 520, n: 7 },   /* west coast fishing hamlet */
     { x: 580, z: 380, n: 8 },    /* east valley hamlet */
-    { x: 455, z: 605, n: 6 },    /* harbour-east cottages */
+    { x: -760, z: 430, n: 6 },   /* far-west coastal cottages, clear of port/airport */
     { x: -60, z: 85, n: 5 }      /* north valley farmsteads */
   ];
   var LONE_FARMS = [
     [-560, 430], [520, 300], [645, 295], [-705, 375],
-    [465, 175], [-305, 135], [245, 55], [700, 435]
+    [465, 175], [-305, 135], [245, 55], [845, 455]
   ];
   /* circles the forest must keep clear of */
   var SETTLEMENT_CLEAR = HAMLETS.map(function (h) { return [h.x, h.z, 105]; })
@@ -492,39 +492,36 @@
     }
     /* --- harbour town: two main streets, a back lane, the quay row --- */
     var xi, x;
+    /* v5 housing layout: kavling blocks, every house in a straight row
+       facing its street, front garden to the road, even spacing, no
+       random tilt, nothing on road/field/water/steep slope. */
     for (xi = 0; xi < 20; xi++) {
-      x = -342 + xi * 36 + (r() - 0.5) * 7;
-      if (Math.abs(x + 260) > 24 && Math.abs(x - 150) > 24 && Math.abs(x - 96) > 34) {
-        trySpot(x, 392 + (r() - 0.5) * 9, 0, 1, false, 31);
+      x = -342 + xi * 36;
+      if (Math.abs(x + 260) > 26 && Math.abs(x - 150) > 26 && Math.abs(x - 96) > 40) {
+        trySpot(x, 396, 0, 1, false, 31);          /* faces main street */
       }
-      x = -342 + xi * 36 + 17 + (r() - 0.5) * 7;
-      if (Math.abs(x + 260) > 24 && Math.abs(x - 150) > 24) {
-        trySpot(x, 468 + (r() - 0.5) * 9, Math.PI, 1, false, 31);
-      }
-    }
-    for (xi = 0; xi < 14; xi++) { /* back lane, smaller cottages */
-      x = -312 + xi * 48 + (r() - 0.5) * 12;
+      x = -324 + xi * 36;
       if (Math.abs(x + 260) > 26 && Math.abs(x - 150) > 26) {
-        trySpot(x, 336 + (r() - 0.5) * 12, 0, 0.88, false, 38);
+        trySpot(x, 464, Math.PI, 1, false, 31);    /* faces main street */
       }
     }
-    for (xi = 0; xi < 15; xi++) { /* quay row facing the harbour road */
-      x = -322 + xi * 46 + (r() - 0.5) * 10;
-      trySpot(x, 668 + (r() - 0.5) * 10, Math.PI, 0.96, false, 38);
+    for (xi = 0; xi < 14; xi++) { /* back lane cottages, aligned row */
+      x = -312 + xi * 48;
+      if (Math.abs(x + 260) > 28 && Math.abs(x - 150) > 28) {
+        trySpot(x, 338, 0, 0.88, false, 38);
+      }
     }
-    /* cross-lane houses west of the strip */
-    trySpot(-294, 492, Math.PI / 2, 0.95, false, 34);
-    trySpot(-226, 492, -Math.PI / 2, 0.95, false, 34);
-    trySpot(-294, 612, Math.PI / 2, 0.95, false, 34);
-    trySpot(-226, 612, -Math.PI / 2, 0.95, false, 34);
+    /* v5 zoning: NO houses on the quay or beside the strip. The south
+       shore is a green promenade buffer; the working port lives in the
+       east industrial bay, the airport on its own cleared plain. */
     /* --- hamlets: a ring of cottages around a green --- */
     HAMLETS.forEach(function (h) {
+      /* loose village: two facing rows along the hamlet lane */
       for (var i = 0; i < h.n; i++) {
-        var a = (i / h.n) * Math.PI * 2 + r() * 0.55;
-        var rad = 36 + r() * 24;
-        var hx = h.x + Math.cos(a) * rad, hz = h.z + Math.sin(a) * rad * 0.82;
+        var row = i % 2, colI = (i / 2) | 0;
+        var hx = h.x - 72 + colI * 44, hz = h.z + (row ? 30 : -30);
         if (heightAt(hx, hz) < 2.5) continue;
-        trySpot(hx, hz, Math.atan2(h.x - hx, h.z - hz), 0.86 + r() * 0.16, r() < 0.4, 36);
+        trySpot(hx, hz, row ? Math.PI : 0, 0.9, i % 3 === 0, 36);
       }
     });
     /* --- lone slope farms --- */
@@ -535,7 +532,7 @@
     var lit = sunset ? 0.72 : 0.42;
     spots.forEach(function (s, idx) {
       var y = heightAt(s[0], s[1]);
-      var M = mat4(s[0], y - 0.5, s[1], 0, s[2] + (r() - 0.5) * 0.16, 0, s[3], s[3], s[3]);
+      var M = mat4(s[0], y - 0.5, s[1], 0, s[2], 0, s[3], s[3], s[3]); /* no random tilt */
       var chim = houseParts(r, lit, col, M, s[4]);
       col.add(blobMat, new THREE.PlaneGeometry(36 * s[3], 36 * s[3]),
         mat4(s[0], y + 0.28, s[1], -Math.PI / 2, 0, 0));
@@ -544,7 +541,7 @@
       }
     });
     /* warehouses anchoring both ends of the quay */
-    [[-392, 662, Math.PI], [398, 656, Math.PI], [300, 706, Math.PI]].forEach(function (wp) {
+    [[560, 652, Math.PI], [806, 652, Math.PI]].forEach(function (wp) { /* port warehouses, east bay only */
       var wy = heightAt(wp[0], wp[1]);
       warehouseParts(r, lit, col, mat4(wp[0], wy - 0.5, wp[1], 0, wp[2], 0));
       col.add(blobMat, new THREE.PlaneGeometry(56, 56),
@@ -582,41 +579,99 @@
       group.add(clock);
     })();
 
-    /* --- roads: paved town streets, dirt spurs to the hamlets --- */
+    /* --- v5 road network: dark arterials with markings, city grid,
+       airport + port access, village lanes. No road crosses the runway:
+       north-south avenues stop at the airport fence and resume south
+       of it, joined by the east/west perimeter roads. --- */
+    var roadTexC = document.createElement('canvas');
+    roadTexC.width = 128; roadTexC.height = 128;
+    (function () {
+      var g = roadTexC.getContext('2d');
+      g.fillStyle = '#2f3236'; g.fillRect(0, 0, 128, 128);
+      for (var i = 0; i < 900; i++) {
+        g.fillStyle = i % 2 ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.16)';
+        g.fillRect(Math.random() * 128, Math.random() * 128, 1.6, 1.6);
+      }
+      g.fillStyle = 'rgba(240,238,228,0.92)';
+      g.fillRect(4, 0, 4, 128); g.fillRect(120, 0, 4, 128);
+      g.fillStyle = '#e8b93e';
+      g.fillRect(61, 8, 6, 52); /* centre dash, repeats along length */
+    })();
+    var roadTex = new THREE.CanvasTexture(roadTexC);
+    roadTex.wrapS = roadTex.wrapT = THREE.RepeatWrapping;
+    if (THREE.SRGBColorSpace) roadTex.colorSpace = THREE.SRGBColorSpace;
+    function roadMat(len) {
+      var t = roadTex.clone();
+      t.needsUpdate = true;
+      t.repeat.set(1, Math.max(1, Math.round(len / 34)));
+      return new THREE.MeshStandardMaterial({ map: t, roughness: 0.96 });
+    }
     function road(x, z, w, d, mat) {
-      var m = new THREE.Mesh(new THREE.PlaneGeometry(w, d), mat || SD.mat.asphalt);
+      var horiz = w >= d;
+      var len = horiz ? w : d;
+      var geo = new THREE.PlaneGeometry(horiz ? w : d, horiz ? d : w, Math.max(1, Math.round(len / 60)), 1);
+      var pos = geo.attributes.position;
+      for (var i = 0; i < pos.count; i++) {
+        var lx = pos.getX(i), ly = pos.getY(i);
+        var wx = horiz ? x + lx : x + ly, wz = horiz ? z + ly : z + lx;
+        pos.setZ(i, heightAt(wx, wz) - heightAt(x, z));
+      }
+      geo.computeVertexNormals();
+      var m = new THREE.Mesh(geo, mat || roadMat(len));
       m.rotation.x = -Math.PI / 2;
-      m.position.set(x, heightAt(x, z) + 0.34, z);
+      if (!horiz) m.rotation.z = Math.PI / 2;
+      m.position.set(x, heightAt(x, z) + 0.42, z);
       m.receiveShadow = true;
       group.add(m);
+      /* pale sidewalks so streets read against grass from the air */
+      if (!mat) [-1, 1].forEach(function (side) {
+        var sw = new THREE.Mesh(
+          new THREE.PlaneGeometry(horiz ? w : 4.5, horiz ? 4.5 : d),
+          SD.mat.trim);
+        sw.rotation.x = -Math.PI / 2;
+        sw.position.set(horiz ? x : x + side * (w / 2 + 2.2),
+          heightAt(x, z) + 0.36, horiz ? z + side * (d / 2 + 2.2) : z);
+        sw.receiveShadow = true;
+        group.add(sw);
+      });
     }
     function roadPath(pts, width, mat) {
       for (var i = 0; i < pts.length - 1; i++) {
         var ax = pts[i][0], az = pts[i][1], bx = pts[i + 1][0], bz = pts[i + 1][1];
         var len = Math.hypot(bx - ax, bz - az);
         var segs = Math.max(1, Math.round(len / 42));
-        for (var s = 0; s < segs; s++) {
-          var t0 = s / segs, t1 = (s + 1) / segs;
+        for (var s2 = 0; s2 < segs; s2++) {
+          var t0 = s2 / segs, t1 = (s2 + 1) / segs;
           var mx = ax + (bx - ax) * (t0 + t1) / 2, mz = az + (bz - az) * (t0 + t1) / 2;
           var seg = new THREE.Mesh(
-            new THREE.PlaneGeometry(len / segs + 3, width), mat || SD.mat.dirt);
+            new THREE.PlaneGeometry(len / segs + 4, width), mat || roadMat(len / segs));
           seg.rotation.set(-Math.PI / 2, 0, -Math.atan2(bz - az, bx - ax));
-          seg.position.set(mx, heightAt(mx, mz) + 0.42, mz);
+          seg.position.set(mx, heightAt(mx, mz) + 0.46, mz);
           seg.receiveShadow = true;
           group.add(seg);
         }
       }
     }
-    road(-20, 430, 800, 15);
-    road(-20, 640, 820, 13);
-    road(-20, 362, 700, 10, SD.mat.dirt);
-    road(150, 535, 13, 230);
-    road(-260, 535, 13, 230);
-    roadPath([[-400, 430], [-500, 472], [-588, 512]], 9);
-    roadPath([[380, 430], [486, 402], [548, 384]], 9);
-    roadPath([[-120, 340], [-92, 224], [-64, 122]], 8);
-    roadPath([[360, 640], [424, 622]], 9);
-    roadPath([[-380, 640], [-520, 584], [-596, 540]], 8);
+    /* town arterials + city grid */
+    road(-60, 430, 920, 24);                 /* main street E-W */
+    road(120, 640, 1500, 26);                /* south arterial: town -> port */
+    road(-20, 362, 760, 16);
+    road(330, 372, 520, 20);                 /* city avenue E-W */
+    road(330, 292, 520, 16);
+    [210, 300, 390, 478].forEach(function (ax2) { road(ax2, 382, 16, 196); });
+    /* north-south avenues, split by the airport (never across runway) */
+    road(-260, 446, 16, 116); road(-260, 640, 16, 60);
+    road(150, 446, 16, 116);  road(150, 640, 16, 60);
+    road(-430, 560, 18, 190);                /* west perimeter / airport access */
+    road(430, 560, 18, 190);                 /* east perimeter -> port arterial */
+    road(0, 486, 860, 14);                   /* airport landside road */
+    /* village + farm lanes */
+    roadPath([[-400, 430], [-520, 470], [-620, 520]], 11);
+    roadPath([[380, 430], [500, 405], [580, 380]], 11);
+    roadPath([[-120, 340], [-92, 224], [-64, 122]], 10);
+    roadPath([[-430, 640], [-560, 660], [-700, 690]], 12);
+    roadPath([[430, 640], [560, 640], [700, 640], [860, 640]], 24);
+    roadPath([[-260, 362], [-300, 250], [-306, 140]], 10);
 
     /* --- street lamps: main street, quay, back lane, hamlet greens --- */
     var lampGlowMat = new THREE.MeshBasicMaterial({
@@ -637,7 +692,7 @@
       group.add(glow);
     }
     for (var li = 0; li < 13; li++) lamp(-384 + li * 64, 430 + (li % 2 ? 11 : -11));
-    for (li = 0; li < 11; li++) lamp(-340 + li * 68, 640 + (li % 2 ? -10 : 10));
+    for (li = 0; li < 16; li++) lamp(-420 + li * 82, 640 + (li % 2 ? -17 : 17));
     for (li = 0; li < 7; li++) lamp(-300 + li * 100, 362 + (li % 2 ? 8 : -8));
     HAMLETS.forEach(function (h) { lamp(h.x, h.z); });
 
@@ -667,12 +722,12 @@
       });
     }
     powerLine(414, -372, 372, 82);
-    powerLine(626, -340, 340, 85);
+    powerLine(618, -380, 820, 100);
 
     /* --- parked cars along the streets --- */
     var carMats = [SD.mat.planeTeal, SD.mat.planeAccent, SD.mat.trim, SD.mat.plaster[9]];
-    [[-210, 421, 0], [-64, 439, Math.PI], [238, 421, 0], [318, 439, Math.PI],
-     [-168, 632, 0], [92, 648, Math.PI], [262, 632, 0]].forEach(function (cp, ci) {
+    [[-210, 419, 0], [-64, 441, Math.PI], [238, 419, 0], [318, 441, Math.PI],
+     [-168, 624, 0], [92, 656, Math.PI], [262, 624, 0]].forEach(function (cp, ci) {
       var cy = heightAt(cp[0], cp[1]);
       var M = mat4(cp[0], cy + 0.4, cp[1], 0, cp[2], 0);
       function A(mat, geo, x, y, z, rx, ry, rz) {
@@ -809,19 +864,86 @@
     strip.position.set(RUNWAY.x, RUNWAY.h + 0.35, RUNWAY.z);
     strip.receiveShadow = true;
     g.add(strip);
-    var apron = new THREE.Mesh(new THREE.PlaneGeometry(120, 64), SD.mat.asphalt);
-    apron.rotation.x = -Math.PI / 2;
-    apron.position.set(150, RUNWAY.h + 0.3, RUNWAY.z - 52);
-    apron.receiveShadow = true;
-    g.add(apron);
+    /* v5 airport plain: mown clearing, huge apron, parallel taxiway
+       with yellow centreline + connectors, blast pads, threshold
+       numbers, PAPI + approach light bars — the airport must read
+       instantly from the air and sit alone on its own flat. */
+    function flatPlane(w, d, mat, x, z, y) {
+      var m = new THREE.Mesh(new THREE.PlaneGeometry(w, d), mat);
+      m.rotation.x = -Math.PI / 2;
+      m.position.set(x, y, z);
+      m.receiveShadow = true;
+      g.add(m);
+      return m;
+    }
+    flatPlane(980, 250, new THREE.MeshStandardMaterial({ color: 0x6d9455, roughness: 1 }),
+      0, RUNWAY.z - 18, RUNWAY.h + 0.12);                       /* clearing */
+    flatPlane(760, 92, SD.mat.asphalt, 10, RUNWAY.z - 78, RUNWAY.h + 0.3); /* apron */
+    flatPlane(760, 20, SD.mat.asphalt, 10, RUNWAY.z - 42, RUNWAY.h + 0.34); /* taxiway */
+    var taxiLine = new THREE.MeshBasicMaterial({ color: 0xe8b93e });
+    flatPlane(760, 1.6, taxiLine, 10, RUNWAY.z - 42, RUNWAY.h + 0.52);
+    [-300, -110, 90, 290].forEach(function (cx) {               /* connectors */
+      flatPlane(18, 46, SD.mat.asphalt, cx, RUNWAY.z - 24, RUNWAY.h + 0.32);
+      flatPlane(1.6, 46, taxiLine, cx, RUNWAY.z - 24, RUNWAY.h + 0.54);
+    });
+    [-1, 1].forEach(function (side) {                           /* blast pads */
+      flatPlane(70, RUNWAY.wid + 10, SD.mat.asphalt,
+        side * (RUNWAY.len / 2 + 34), RUNWAY.z, RUNWAY.h + 0.28);
+    });
+    /* threshold numbers 09 / 27 as painted canvas planes */
+    [['09', -RUNWAY.len / 2 + 52, Math.PI / 2], ['27', RUNWAY.len / 2 - 52, -Math.PI / 2]]
+      .forEach(function (n) {
+        var c = document.createElement('canvas'); c.width = 128; c.height = 128;
+        var g2 = c.getContext('2d');
+        g2.fillStyle = 'rgba(245,243,235,0.95)';
+        g2.font = 'bold 92px sans-serif'; g2.textAlign = 'center'; g2.textBaseline = 'middle';
+        g2.fillText(n[0], 64, 68);
+        var tex = new THREE.CanvasTexture(c);
+        var m = new THREE.Mesh(new THREE.PlaneGeometry(44, 44),
+          new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false }));
+        m.rotation.set(-Math.PI / 2, 0, n[2]);
+        m.position.set(n[1], RUNWAY.h + 0.62, RUNWAY.z);
+        m.renderOrder = 3;
+        g.add(m);
+      });
+    /* PAPI boxes + approach light bars on both finals (clear ground) */
+    var papiW = new THREE.MeshStandardMaterial({ color: 0x333333, emissive: 0xffffff, emissiveIntensity: 2.2 });
+    var papiR = new THREE.MeshStandardMaterial({ color: 0x330000, emissive: 0xff3322, emissiveIntensity: 2.2 });
+    [-1, 1].forEach(function (side) {
+      for (var pi = 0; pi < 4; pi++) {
+        var pb = new THREE.Mesh(new THREE.BoxGeometry(3.2, 2.2, 2.2), pi < 2 ? papiW : papiR);
+        pb.position.set(side * (RUNWAY.len / 2 - 120), RUNWAY.h + 1.6,
+          RUNWAY.z - RUNWAY.wid / 2 - 9 - pi * 5);
+        g.add(pb);
+      }
+      for (var ai = 1; ai <= 6; ai++) {
+        var ax = side * (RUNWAY.len / 2 + 60 + ai * 46);
+        var bar = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.4, 26),
+          new THREE.MeshStandardMaterial({ color: 0x222222, emissive: 0xfff2cc, emissiveIntensity: 2.6 }));
+        bar.position.set(ax, Math.max(heightAt(ax, RUNWAY.z), 1) + 2.2, RUNWAY.z);
+        g.add(bar);
+        var post = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.4, 4.4, 5), SD.mat.metal);
+        post.position.set(ax, bar.position.y - 2.4, RUNWAY.z);
+        g.add(post);
+      }
+    });
+    /* perimeter fence posts + service road ring */
+    flatPlane(900, 10, SD.mat.dirt, 0, RUNWAY.z + 92, RUNWAY.h + 0.2);
+    for (var fi2 = -440; fi2 <= 440; fi2 += 40) {
+      [-118, 86].forEach(function (fz) {
+        var fp = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 5.5, 5), SD.mat.metal);
+        fp.position.set(fi2, RUNWAY.h + 2.7, RUNWAY.z + fz);
+        g.add(fp);
+      });
+    }
     /* edge lights */
     var lightMat = new THREE.MeshStandardMaterial({
       color: 0x332211, emissive: 0xffc36b, emissiveIntensity: 2.6
     });
-    for (var i = 0; i <= 12; i++) {
+    for (var i = 0; i <= 18; i++) {
       [-1, 1].forEach(function (side) {
         var bulb = new THREE.Mesh(new THREE.SphereGeometry(0.85, 8, 6), lightMat);
-        bulb.position.set(-RUNWAY.len / 2 + i * (RUNWAY.len / 12), RUNWAY.h + 1.6, RUNWAY.z + side * (RUNWAY.wid / 2 + 3));
+        bulb.position.set(-RUNWAY.len / 2 + i * (RUNWAY.len / 18), RUNWAY.h + 1.6, RUNWAY.z + side * (RUNWAY.wid / 2 + 3));
         g.add(bulb);
         var post = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 1.6, 5), SD.mat.metal);
         post.position.set(bulb.position.x, RUNWAY.h + 0.8, bulb.position.z);
@@ -1075,9 +1197,10 @@
         Math.abs(heightAt(x, z + d) - heightAt(x, z - d))) / (2 * d);
     }
     function clearOfTown(x, z) {
-      if (Math.abs(z - RUNWAY.z) < 74 && Math.abs(x) < 400) return false;   /* strip */
-      if (z > 300 && z < 740 && x > -480 && x < 480) return false;          /* village */
-      if (x > 520 && z > 380 && z < 580) return false;                       /* harbour */
+      if (Math.abs(z - RUNWAY.z) < 105 && Math.abs(x) < 470) return false;  /* airport plain */
+      if (z > 250 && z < 760 && x > -500 && x < 540) return false;          /* town+city */
+      if (x > 470 && z > 470) return false;                                  /* port+industry bay */
+      if (Math.abs(z - 640) < 26 && x > -500 && x < 900) return false;       /* south arterial */
       for (var ci = 0; ci < SETTLEMENT_CLEAR.length; ci++) {
         var c = SETTLEMENT_CLEAR[ci];
         var dx = x - c[0], dz = z - c[1];
@@ -1322,12 +1445,12 @@
 
   /* ---------- mail rings ---------- */
   SD.RING_SPOTS = [
-    { x: -180, y: 118, z: 210, label: 'Harbour Gate' },
+    { x: -180, y: 165, z: 210, label: 'Harbour Gate' },
     { x: -520, y: 176, z: -60, label: 'Pine Shoulder' },
     { x: -330, y: 262, z: -430, label: 'Massif Crown' },
     { x: 160, y: 210, z: -560, label: 'North Ridge' },
     { x: 560, y: 226, z: -260, label: 'East Peak' },
-    { x: 430, y: 128, z: 300, label: 'Lighthouse Turn' }
+    { x: 430, y: 190, z: 300, label: 'Lighthouse Turn' }
   ];
 
   function buildRings(scene) {

@@ -10,7 +10,7 @@
   var SD = window.SD;
   var params = new URLSearchParams(location.search);
   var shotPose = parseInt(params.get('shot') || '0', 10);
-  var sunset = shotPose === 5 || params.get('sunset') === '1';
+  var sunset = shotPose === 1 || shotPose === 5 || shotPose === 6 || params.get('sunset') === '1';
 
   /* ---------- renderer / scene / light rig ---------- */
   var renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
@@ -54,7 +54,7 @@
     weather.set(params.get('time'), params.get('weather'));
   }
   weather.set(sunset ? 'sunset' : 'day', 'clear');
-  if (shotPose === 6) weather.set('night', 'clear');
+  if (shotPose === 6) weather.set('sunset', 'clear');
   if (shotPose === 7) weather.set('day', 'storm');
   if (shotPose === 5) weather.set('sunset', 'clear');
   var autopilot = false, flaps = 0, gearDown = true, engineOn = true, muted = false;
@@ -112,7 +112,8 @@
   }
   function updateHUD() {
     var headingDeg = ((-state.yaw * 180 / Math.PI) % 360 + 360) % 360;
-    el.alt.textContent = Math.max(0, Math.round((state.pos.y - 6) * 3.28)) + ' ft';
+    el.alt.textContent = Math.max(0, Math.round((state.pos.y - 6) * 3.28)) + ' ft · AGL ' +
+      Math.max(0, Math.round((state.pos.y - Math.max(SD.heightAt(state.pos.x, state.pos.z), 0)) * 3.28)) + ' ft';
     el.speed.textContent = Math.round(state.speed) + ' kt';
     el.heading.textContent = ('00' + Math.round(headingDeg)).slice(-3) + '°';
     el.score.textContent = state.score.toLocaleString('en-US');
@@ -164,6 +165,8 @@
     var stalling = state.airborne && state.speed < 36 - flaps * 5 && !state.finished;
     el.warn.textContent = state.fuel <= 0 ? 'FUEL EMPTY' : state.fuel < 18 ? 'LOW FUEL' :
       stalling ? 'STALL' : state.speed > 132 ? 'OVERSPEED' :
+      state.airborne && state.pos.x > 180 && state.pos.x < 540 && state.pos.z > 220 &&
+        state.pos.z < 540 && state.pos.y < 175 ? 'BUILDINGS — CLIMB' :
       state.airborne && aglFt < 140 && state.ring < 6 ? 'TERRAIN' :
       state.airborne && !gearDown && aglFt < 420 && state.ring >= 6 ? 'GEAR UP' :
       state.hull < 32 ? 'HULL CRITICAL' : '';
@@ -562,6 +565,10 @@
         .addScaledVector(sideOff, 7).add(new THREE.Vector3(0, 11, 0));
     }
     var minY = Math.max(SD.heightAt(desired.x, desired.z), 0) + 7;
+    /* chase camera never clips downtown towers */
+    if (desired.x > 170 && desired.x < 550 && desired.z > 210 && desired.z < 550) {
+      minY = Math.max(minY, 172);
+    }
     if (desired.y < minY) desired.y = minY;
     var k = shotPose > 0 ? 1 : Math.min(1, dt * 4.2);
     camPos.lerp(desired, k);
@@ -578,9 +585,9 @@
     el.overlay.style.display = 'none';
     running = true;
     state.time = 42;
-    if (n === 1) {
-      state.pos.set(-380, 145, 610);
-      state.yaw = -1.02; state.pitch = -0.02; state.bank = 0.14;
+    if (n === 1) { /* cover: big plane, city grid + arterials + airport */
+      state.pos.set(-430, 175, 720);
+      state.yaw = -1.05; state.pitch = -0.04; state.bank = 0.14;
       state.speed = 88; state.throttle = 0.78; state.ring = 0; state.score = 0;
       camMode = 0;
     } else if (n === 2) {
@@ -589,7 +596,7 @@
       state.speed = 92; state.throttle = 0.82; state.ring = 1; state.score = 840; state.combo = 2;
       camMode = 1;
     } else if (n === 3) {
-      state.pos.set(318, 196, 6);
+      state.pos.set(318, 275, 6);
       state.yaw = -0.76; state.pitch = -0.04; state.bank = 0.5;
       state.speed = 96; state.throttle = 0.86; state.ring = 4; state.score = 2680; state.combo = 3;
       camMode = 2;
@@ -599,15 +606,15 @@
       state.speed = 68; state.throttle = 0.34; state.ring = 6; state.score = 4120;
       state.fuel = 46; state.hull = 88;
       camMode = 0;
-    } else if (n === 5) {
-      state.pos.set(655, 134, 336);
-      state.yaw = 1.42; state.pitch = -0.02; state.bank = 0.24;
+    } else if (n === 5) { /* port + industry bay, separated from housing */
+      state.pos.set(390, 165, 820);
+      state.yaw = -1.12; state.pitch = -0.05; state.bank = 0.2;
       state.speed = 90; state.throttle = 0.8; state.ring = 5; state.score = 3560; state.combo = 4;
       state.fuel = 58;
       camMode = 0;
-    } else if (n === 6) { /* night port city */
-      state.pos.set(180, 150, 560);
-      state.yaw = 2.55; state.pitch = -0.06; state.bank = 0.18;
+    } else if (n === 6) { /* elevated bridge, ramps merged into ground roads */
+      state.pos.set(520, 150, 800);
+      state.yaw = -1.25; state.pitch = -0.05; state.bank = 0.18;
       state.speed = 84; state.throttle = 0.7; state.ring = 0; state.score = 1200;
       camMode = 0;
     } else if (n === 7) { /* storm over the harbour */
@@ -633,9 +640,10 @@
     camPos.copy(state.pos).add(new THREE.Vector3(0, 40, 90));
     updateCamera(1);
     updateHUD();
-    if (n === 1) banner('SABLE PORT CITY', 'RING 1 — HARBOUR GATE');
+    if (n === 1) banner('SABLE CITY', 'RING 1 — HARBOUR GATE');
+    if (n === 5) banner('EAST PORT', 'INDUSTRY BAY — CLEAR OF HOUSING');
+    if (n === 6) banner('SKY BRIDGE', 'RAMPS MERGE INTO THE PORT ROAD');
     if (n === 4) banner('FINAL APPROACH', 'STRIP BY THE LIGHTHOUSE');
-    if (n === 5) banner('LIGHTHOUSE TURN', 'LAST RING BEFORE HOME');
     bannerTimer = 99;
   }
 
