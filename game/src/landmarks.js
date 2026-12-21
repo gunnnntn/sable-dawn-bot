@@ -50,7 +50,7 @@
     var group = new THREE.Group();
     var H = SD.designHeight; /* design coords; mat4 deforms once, y preserved */
     var mat4 = SD.mat4;
-    var movers = { cars: [], ships: [], trains: [], spinners: [], blinkers: [], smokes: [], planes: [] };
+    var movers = { cars: [], ships: [], trains: [], spinners: [], blinkers: [], smokes: [], planes: [], routes: [] };
 
     var M = {
       glassTower: new THREE.MeshStandardMaterial({ map: facadeTex('#3d5a6b', 0.55, 11), roughness: 0.28, metalness: 0.5 }),
@@ -319,7 +319,14 @@
       var ux2 = -640 + (ui % 7) * 34, uz2 = 352 + ((ui / 7) | 0) * 52;
       simpleHouse(ux2, uz2, ui < 7 ? 0 : Math.PI, 0.95, SD.mat.plaster[ui % 4], SD.mat.roofs[1], false);
     }
-    box(SD.mat.asphalt, 260, 0.5, 14, -538, groundY(-538, 378) + 0.6, 378);
+    (function () { /* suburban street: straight world slab + dashes */
+      var smp = SD.mapPoint(-538, 378), sy = SD.heightAt(smp[0], smp[1]);
+      SD._rawCoords = true;
+      box(SD.mat.asphalt, 264, 0.5, 14, smp[0], sy + 0.6, smp[1]);
+      for (var sd2 = -120; sd2 <= 120; sd2 += 24)
+        box(M.dash, 11, 0.22, 1.1, smp[0] + sd2, sy + 0.95, smp[1]);
+      SD._rawCoords = false;
+    })();
     /* simple housing estate (east of airport road) */
     for (var hi2 = 0; hi2 < 12; hi2++) {
       simpleHouse(-190 + (hi2 % 6) * 30, 292 + ((hi2 / 6) | 0) * 40, hi2 < 6 ? 0 : Math.PI, 0.8,
@@ -350,7 +357,12 @@
     }
     /* switchback road up to the mountain hamlet */
     (function () {
-      var pts = [[-180, 300], [-300, 262], [-210, 224], [-330, 196], [-268, 158], [-306, 128]];
+      /* switchbacks: each leg is one straight world run between mapped
+         hairpins (legs are meant to zigzag; segments within a leg are
+         collinear, only the height follows the slope) */
+      var pts = [[-180, 300], [-300, 262], [-210, 224], [-330, 196], [-268, 158], [-306, 128]]
+        .map(function (q) { return SD.mapPoint(q[0], q[1]); });
+      SD._rawCoords = true;
       for (var i = 0; i < pts.length - 1; i++) {
         var ax = pts[i][0], az = pts[i][1], bx = pts[i + 1][0], bz = pts[i + 1][1];
         var len = Math.hypot(bx - ax, bz - az);
@@ -358,9 +370,12 @@
         for (var s = 0; s < segs; s++) {
           var mx = ax + (bx - ax) * (s + 0.5) / segs, mz = az + (bz - az) * (s + 0.5) / segs;
           A(SD.mat.asphalt, new THREE.PlaneGeometry(len / segs + 3, 10),
-            mx, H(mx, mz) + 0.55, mz, -Math.PI / 2, 0, -Math.atan2(bz - az, bx - ax));
+            mx, SD.heightAt(mx, mz) + 0.55, mz, -Math.PI / 2, 0, -Math.atan2(bz - az, bx - ax));
         }
+        A(SD.mat.asphalt, new THREE.CircleGeometry(8.5, 16),
+          bx, SD.heightAt(bx, bz) + 0.58, bz, -Math.PI / 2, 0, 0); /* hairpin pad */
       }
+      SD._rawCoords = false;
     })();
 
     /* ================= WATERS & LANDFORMS ================= */
@@ -713,7 +728,7 @@
         });
         A(M.dash,
           new THREE.BoxGeometry(segLen * 0.55, 0.24, 1.1), mx, my + 1.25, mz, 0, -ang, pitch);
-        var gy = Math.max(H(mx, mz), 0);
+        var gy = Math.max(SD.heightAt(mx, mz), 0); /* world coords */
         if (my - gy > 7) {
           A(M.concrete, new THREE.CylinderGeometry(2.4, 3.2, my - gy, 10),
             mx, (my + gy) / 2 - 1, mz);
@@ -1077,24 +1092,30 @@
       group.add(v);
       return v;
     }
+    /* straight polyline route (same nodes as the road ribbons):
+       vehicles drive the straight runs, never cut corners */
+    function straightRoute(pts) {
+      var path = new THREE.CurvePath();
+      var v = pts.map(function (q) {
+        var mp = SD.mapPoint(q[0], q[1]);
+        return new THREE.Vector3(mp[0], SD.heightAt(mp[0], mp[1]) + 0.6, mp[1]);
+      });
+      for (var i = 0; i < v.length - 1; i++)
+        path.add(new THREE.LineCurve3(v[i], v[i + 1]));
+      return path;
+    }
+    SD._straightRoute = straightRoute;
     for (var mci = 0; mci < SD.WORLD_CONFIG.movingCars; mci++) {
       var car = makeVehicle(false, M.container[mci % M.container.length]);
-      var lane = mci % 2 ? 437 : 423;
-      var carMp = SD.mapPoint(-380 + mci * 96, lane);
-      var laneA = SD.mapPoint(0, 423)[1], laneB = SD.mapPoint(0, 437)[1];
-      car.position.set(carMp[0], SD.heightAt(carMp[0], carMp[1]) + 0.6, carMp[1]);
-      if (mci % 2) car.rotation.y = Math.PI;
-      movers.cars.push({ obj: car, min: SD.mapPoint(-470, 430)[0], max: SD.mapPoint(470, 430)[0],
-        speed: 19 + r() * 10, dir: mci % 2 ? -1 : 1, laneA: laneA, laneB: laneB });
+      movers.routes.push({ obj: car, kind: 'car', curve: straightRoute(SD.ROAD_ROUTES.main),
+        lane: 6, phase: (mci / SD.WORLD_CONFIG.movingCars + (mci % 2) * 0.013) % 1,
+        dir: mci % 2 ? -1 : 1, speed: 0.0058 + (mci % 5) * 0.0006 });
     }
     for (var tri = 0; tri < 5; tri++) {
       var truck = makeVehicle(true, M.container[tri % M.container.length]);
-      var truckMp = SD.mapPoint(470 + tri * 82, tri % 2 ? 647 : 633);
-      truck.position.set(truckMp[0], SD.heightAt(truckMp[0], truckMp[1]) + 0.6, truckMp[1]);
-      if (tri % 2) truck.rotation.y = Math.PI;
-      movers.cars.push({ obj: truck, min: SD.mapPoint(445, 640)[0], max: SD.mapPoint(855, 640)[0],
-        speed: 16 + r() * 7, dir: tri % 2 ? -1 : 1,
-        laneA: SD.mapPoint(600, 633)[1], laneB: SD.mapPoint(600, 647)[1] });
+      movers.routes.push({ obj: truck, kind: 'car', curve: straightRoute(SD.ROAD_ROUTES.arterial),
+        lane: 6.5, phase: 0.45 + tri * 0.09, dir: tri % 2 ? -1 : 1,
+        speed: 0.0034 + tri * 0.0003 });
     }
     /* people: tiny walkers in market / station / park (instanced dots) */
     (function () {
@@ -1129,11 +1150,23 @@
     (function () {
       var blockRoad = SD.mat.asphalt;
       function housingBlock(cx, cz) {
-        /* loop road around the block */
-        box(blockRoad, 96, 0.7, 13, cx, H(cx, cz - 42) + 0.55, cz - 42);
-        box(blockRoad, 96, 0.7, 13, cx, H(cx, cz + 42) + 0.55, cz + 42);
-        box(blockRoad, 13, 0.7, 96, cx - 42, H(cx - 42, cz) + 0.55, cz);
-        box(blockRoad, 13, 0.7, 96, cx + 42, H(cx + 42, cz) + 0.55, cz);
+        /* loop road: ONE axis-aligned square in world coords so the
+           four sides meet at exact right angles (v8 warped each side
+           centre separately -> crooked, gapped corners) */
+        var cmp9 = SD.mapPoint(cx, cz), cy9 = SD.heightAt(cmp9[0], cmp9[1]);
+        SD._rawCoords = true;
+        box(blockRoad, 97, 0.7, 13, cmp9[0], cy9 + 0.55, cmp9[1] - 42);
+        box(blockRoad, 97, 0.7, 13, cmp9[0], cy9 + 0.55, cmp9[1] + 42);
+        box(blockRoad, 13, 0.7, 97, cmp9[0] - 42, cy9 + 0.55, cmp9[1]);
+        box(blockRoad, 13, 0.7, 97, cmp9[0] + 42, cy9 + 0.55, cmp9[1]);
+        /* centre dashes on the straight loop */
+        for (var dsh = -36; dsh <= 36; dsh += 18) {
+          box(M.dash, 8, 0.24, 1.1, cmp9[0] + dsh, cy9 + 0.98, cmp9[1] - 42);
+          box(M.dash, 8, 0.24, 1.1, cmp9[0] + dsh, cy9 + 0.98, cmp9[1] + 42);
+          box(M.dash, 1.1, 0.24, 8, cmp9[0] - 42, cy9 + 0.98, cmp9[1] + dsh);
+          box(M.dash, 1.1, 0.24, 8, cmp9[0] + 42, cy9 + 0.98, cmp9[1] + dsh);
+        }
+        SD._rawCoords = false;
         box(M.green, 72, 0.6, 72, cx, H(cx, cz) + 0.45, cz); /* shared green */
         [[-19, -19, 0], [19, -19, 0], [-19, 19, Math.PI], [19, 19, Math.PI]].forEach(function (h, i) {
           simpleHouse(cx + h[0], cz + h[1], h[2], 0.92,
@@ -1357,7 +1390,7 @@
        airport, four village strips, a northern rail line, an east
        river with bridges, fields/gardens and town landmarks. All in
        design coords, deformed once; benches keep everything on land. */
-    movers.routes = [];
+    movers.routes = movers.routes || [];
     function townLabel(text, x, z, y) {
       var c = document.createElement('canvas'); c.width = 512; c.height = 96;
       var g = c.getContext('2d');
@@ -1506,15 +1539,28 @@
     /* north river: ridge -> Northwatch -> Westmere valley */
     ribbon([[-90, -500], [-210, -330], [-330, -150], [-430, 10], [-560, 150], [-650, 300]], 8, 16, M.river, 0.8);
     /* bridges where highways cross the new rivers (continuous decks) */
-    [[450, 55, 0.5], [590, 135, 0.7], [-430, 10, 0.4], [-560, 150, 0.6]].forEach(function (b) {
-      var by = H(b[0], b[1]) + 7;
-      box(SD.mat.asphalt, 76, 2, 15, b[0], by, b[1], b[2]);
-      box(M.white, 76, 1.4, 0.8, b[0], by + 1.8, b[1] - 7, b[2]);
-      box(M.white, 76, 1.4, 0.8, b[0], by + 1.8, b[1] + 7, b[2]);
-      [[-26, 0], [0, 0], [26, 0]].forEach(function (p) {
-        A(M.concrete, new THREE.CylinderGeometry(2.2, 3, 15, 8),
-          b[0] + p[0] * Math.cos(b[2]), by - 8, b[1] - p[0] * Math.sin(b[2]));
+    /* bridge deck heading = the straight highway run it carries */
+    [[[450, 55], [300, -30], [700, 20]], [[590, 135], [700, 20], [580, 380]],
+     [[-430, 10], [-560, 150], [-430, 40]], [[-560, 150], [-650, 250], [-430, 40]]
+    ].forEach(function (b) {
+      var c = SD.mapPoint(b[0][0], b[0][1]);
+      var pa = SD.mapPoint(b[1][0], b[1][1]), pb = SD.mapPoint(b[2][0], b[2][1]);
+      var ang = Math.atan2(pb[1] - pa[1], pb[0] - pa[0]);
+      var ux = Math.cos(ang), uz = Math.sin(ang), vx = -uz, vz = ux;
+      var by = SD.heightAt(c[0], c[1]) + 7;
+      SD._rawCoords = true;
+      box(SD.mat.asphalt, 96, 2, 17, c[0], by, c[1], -ang);
+      [-1, 1].forEach(function (side) {
+        box(M.white, 96, 1.4, 0.8, c[0] + vx * side * 8, by + 1.8, c[1] + vz * side * 8, -ang);
+        box(M.red, 96, 0.5, 0.9, c[0] + vx * side * 8, by + 2.7, c[1] + vz * side * 8, -ang);
       });
+      box(M.dash, 52, 0.24, 1.1, c[0], by + 1.15, c[1], -ang);
+      [-32, 0, 32].forEach(function (off) {
+        A(M.concrete, new THREE.CylinderGeometry(2.2, 3, 16, 8),
+          c[0] + ux * off, by - 8, c[1] + uz * off);
+        box(M.concrete, 3, 2, 19, c[0] + ux * off, by - 2, c[1] + uz * off, -ang);
+      });
+      SD._rawCoords = false;
     });
     /* northern rail line linking the new towns (inland) */
     var northCurve = buildTrack(railCurve([
@@ -1577,12 +1623,7 @@
       }
     })();
     /* intercity cars on the new highways (route-following, connected) */
-    function routeCurve(pts) {
-      return new THREE.CatmullRomCurve3(pts.map(function (p) {
-        var mp = SD.mapPoint(p[0], p[1]);
-        return new THREE.Vector3(mp[0], SD.heightAt(mp[0], mp[1]) + 1.1, mp[1]);
-      }), false, 'catmullrom', 0.08);
-    }
+    function routeCurve(pts) { return SD._straightRoute(pts); }
     [[[-40, 396], [0, 300], [60, 205], [180, 90], [300, -30], [470, -10], [700, 20]],
      [[-40, 430], [-260, 360], [-650, 250], [-560, 150], [-430, 40]],
      [[330, 330], [150, 310], [60, 205], [-120, 180], [-306, 128]],
@@ -1591,7 +1632,7 @@
       var curve = routeCurve(pts);
       for (var ci3 = 0; ci3 < 3; ci3++) {
         var veh = makeVehicle(ci3 === 2, M.container[(ri2 + ci3) % M.container.length]);
-        movers.routes.push({ obj: veh, kind: 'car', curve: curve,
+        movers.routes.push({ obj: veh, kind: 'car', curve: curve, lane: 5.5,
           phase: (ci3 * 0.31 + ri2 * 0.13) % 1, dir: ci3 % 2 ? -1 : 1,
           speed: 0.0038 + ci3 * 0.0007 });
       }
@@ -1658,8 +1699,11 @@
           if (rt.phase > 0.99) { rt.phase = 0.99; rt.dir = -1; }
           if (rt.phase < 0.01) { rt.phase = 0.01; rt.dir = 1; }
           var rp = rt.curve.getPointAt(rt.phase), rtan = rt.curve.getTangentAt(rt.phase);
-          rt.obj.position.copy(rp);
-          rt.obj.rotation.y = -Math.atan2(rtan.z, rtan.x) + (rt.dir < 0 ? Math.PI : 0);
+          var hx = rtan.x * rt.dir, hz = rtan.z * rt.dir;
+          var laneOff = rt.lane || 0;
+          rt.obj.position.set(rp.x - hz * laneOff,
+            SD.heightAt(rp.x, rp.z) + 0.6, rp.z + hx * laneOff);
+          rt.obj.rotation.y = -Math.atan2(hz, hx);
           rt.obj.visible = !planePos || Math.hypot(planePos.x - rp.x, planePos.z - rp.z) < 5200;
         });
         movers.trains.forEach(function (tr) {

@@ -45,6 +45,17 @@ them; the mail-ring route, minimap/world map, cruise speed and fuel
 burn were retuned for the longer journeys. Roads are merged and
 vegetation instanced to keep draw calls in check.
 
+**v9 — straight roads.** Every road is now one straight world-space
+ribbon per run between mapped nodes (constant heading, continuous edge
+lines and centre dash, sidewalk/shoulder underneath, asphalt pads and
+zebra crossings at intersections) instead of design-space segments bent
+by the map deformation. The town/city grid, airport perimeter, new-town
+cross streets, housing-block loops, highways, river bridges and
+switchback legs are all straight runs; street lamps, power poles,
+parked and moving traffic follow the same straight lines in their
+lanes. `SD.auditRoads()` (in `__sable.audit()`) samples every run for
+water incursion and grade.
+
 **v8 additions:** six new towns (Lakeview, Kestrel Vale, Westmere,
 Northwatch, Southgarden, Eastfield) with markets, schools, clinics,
 petrol stations, places of worship, fields and gardens; a second

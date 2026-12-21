@@ -420,7 +420,10 @@
         if (!map.has(mat)) map.set(mat, []);
         map.get(mat).push({ geo: geo, m: m });
         var e = m.elements;
-        SD.PLACEMENTS.push({ src: 'world', mat: mat, x: e[12], y: e[13], z: e[14] });
+        var lp = geo.userData && geo.userData.logPos;
+        SD.PLACEMENTS.push(lp
+          ? { src: 'world', mat: mat, x: lp[0], y: lp[1], z: lp[2] }
+          : { src: 'world', mat: mat, x: e[12], y: e[13], z: e[14] });
       },
       build: function (group) {
         map.forEach(function (parts, mat) {
@@ -757,87 +760,202 @@
         new THREE.Quaternion().setFromEuler(new THREE.Euler(rx || 0, ry || 0, rz || 0)),
         new THREE.Vector3(1, 1, 1));
     }
-    function road(ox, oz, w, d, mat) {
-      /* endpoints in design coords, mapped once; segments follow the
-         deformation so the road stays under the houses it serves */
-      if (w >= d) roadPath([[ox - w / 2, oz], [ox + w / 2, oz]], d, mat);
-      else roadPath([[ox, oz - d / 2], [ox, oz + d / 2]], w, mat);
-    }
-    function roadPath(oldPts, width, mat) {
-      /* subdivide in DESIGN space first so segments follow the
-         deformation corridor instead of cutting across the shore */
-      var dense = [];
-      for (var di = 0; di < oldPts.length - 1; di++) {
-        var a0 = oldPts[di], b0 = oldPts[di + 1];
-        var dn = Math.max(1, Math.round(Math.hypot(b0[0] - a0[0], b0[1] - a0[1]) / 38));
-        for (var dj = 0; dj < dn; dj++)
-          dense.push([a0[0] + (b0[0] - a0[0]) * dj / dn, a0[1] + (b0[1] - a0[1]) * dj / dn]);
+    /* v9 STRAIGHT ROADS (Gun: "jalanan miring miring ga lurus").
+       Root cause: v8 subdivided roads in design space and warped every
+       sample through the 20x Gaussian deformation, so a straight design
+       street became a crooked world curve (main street segment angles
+       swung -5..+4 deg) with broken dashes at every joint. Now each run
+       between two mapped nodes is ONE straight world-space ribbon:
+       constant heading, continuous edge lines + centre dash (UV runs
+       along the ribbon), terrain-following height, skirted edges,
+       sidewalk/shoulder ribbon underneath, asphalt pads + zebra
+       crossings at intersections. Grid streets get a node at each zone
+       centre so the straight runs still serve the warped house rows
+       (deviation < ~8 units, inside the front-garden depth). */
+    SD.ROAD_SEGMENTS = [];
+    var shoulderMat = new THREE.MeshStandardMaterial({ color: 0x9d968a, roughness: 0.98 });
+    var gravelMat = new THREE.MeshStandardMaterial({ color: 0xa8906c, roughness: 1 });
+    var padMat = new THREE.MeshStandardMaterial({ color: 0x33373b, roughness: 0.97 });
+    var zebraMat = new THREE.MeshStandardMaterial({ color: 0xece8da, roughness: 0.85 });
+    function ribbonGeo(ax, az, bx, bz, width, lift, v0) {
+      var dx = bx - ax, dz = bz - az, len = Math.hypot(dx, dz);
+      var ux = dx / len, uz = dz / len, vx = -uz, vz = ux;
+      var steps = Math.max(2, Math.round(len / 34));
+      var pos = [], uv = [], idx = [], ys = [];
+      for (var i = 0; i <= steps; i++) {
+        var t = i / steps, cx = ax + dx * t, cz = az + dz * t;
+        ys.push(heightAt(cx, cz));
       }
-      dense.push(oldPts[oldPts.length - 1]);
-      var pts = dense.map(function (q) { return mapPoint(q[0], q[1]); });
-      for (var i = 0; i < pts.length - 1; i++) {
-        var ax = pts[i][0], az = pts[i][1], bx = pts[i + 1][0], bz = pts[i + 1][1];
-        var len = Math.hypot(bx - ax, bz - az);
-        var segs = Math.max(1, Math.round(len / 42));
-        for (var s2 = 0; s2 < segs; s2++) {
-          var t0 = s2 / segs, t1 = (s2 + 1) / segs;
-          var mx = ax + (bx - ax) * (t0 + t1) / 2, mz = az + (bz - az) * (t0 + t1) / 2;
-          var segGeo = new THREE.PlaneGeometry(len / segs + 4, width);
-          var suv = segGeo.attributes.uv;
-          for (var sui = 0; sui < suv.count; sui++) suv.setX(sui, suv.getX(sui) * (len / segs) / 34);
-          col.add(mat || roadMatShared, segGeo,
-            rawMat4(mx, heightAt(mx, mz) + 0.46, mz, -Math.PI / 2, 0, -Math.atan2(bz - az, bx - ax)));
+      for (var sm = 0; sm < 3; sm++) /* smooth grade, no steps/bumps */
+        for (var j = 1; j < steps; j++) ys[j] = (ys[j - 1] + ys[j] * 2 + ys[j + 1]) / 4;
+      for (var i2 = 0; i2 <= steps; i2++) {
+        var t2 = i2 / steps, px = ax + dx * t2, pz = az + dz * t2;
+        var y = ys[i2] + lift, hw = width / 2, vv = (v0 + len * t2) / 34;
+        /* skirt-L, edge-L, edge-R, skirt-R */
+        pos.push(px - vx * hw, y - 3.6, pz - vz * hw,
+                 px - vx * hw, y, pz - vz * hw,
+                 px + vx * hw, y, pz + vz * hw,
+                 px + vx * hw, y - 3.6, pz + vz * hw);
+        uv.push(0, vv, 0, vv, 1, vv, 1, vv);
+        if (i2 < steps) {
+          var b = i2 * 4;
+          idx.push(b, b + 4, b + 1, b + 1, b + 4, b + 5,
+                   b + 1, b + 5, b + 2, b + 2, b + 5, b + 6,
+                   b + 2, b + 6, b + 3, b + 3, b + 6, b + 7);
         }
       }
+      var g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+      g.setIndex(idx); g.computeVertexNormals();
+      g.userData.logPos = [(ax + bx) / 2,
+        heightAt((ax + bx) / 2, (az + bz) / 2) + lift, (az + bz) / 2];
+      return g;
     }
-    /* town arterials + city grid */
-    road(-60, 430, 920, 24);                 /* main street E-W */
-    road(155, 640, 1360, 26);                /* south arterial: town -> port */
-    road(-20, 362, 760, 16);
-    road(330, 372, 520, 20);                 /* city avenue E-W */
-    road(330, 292, 520, 16);
-    [210, 300, 390, 478].forEach(function (ax2) { road(ax2, 382, 16, 196); });
-    /* north-south avenues, split by the airport (never across runway) */
-    road(-260, 446, 16, 116); road(-260, 640, 16, 60);
-    road(150, 446, 16, 116);  road(150, 640, 16, 60);
-    road(-430, 560, 18, 190);                /* west perimeter / airport access */
-    road(430, 560, 18, 190);                 /* east perimeter -> port arterial */
-    road(0, 486, 860, 14);                   /* airport landside road */
-    /* village + farm lanes */
+    var IDENT = new THREE.Matrix4();
+    function roadPath(oldPts, width, mat, opts) {
+      opts = opts || {};
+      var pts = oldPts.map(function (q) { return mapPoint(q[0], q[1]); });
+      var dist = 0;
+      for (var i = 0; i < pts.length - 1; i++) {
+        var a = pts[i], b = pts[i + 1];
+        var len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+        if (!opts.noShoulder)
+          col.add(width >= 14 ? shoulderMat : gravelMat,
+            ribbonGeo(a[0], a[1], b[0], b[1], width + (width >= 14 ? 7 : 5), 0.34, dist), IDENT);
+        col.add(mat || roadMatShared,
+          ribbonGeo(a[0], a[1], b[0], b[1], width, 0.52, dist), IDENT);
+        SD.ROAD_SEGMENTS.push({ ax: a[0], az: a[1], bx: b[0], bz: b[1], w: width });
+        dist += len;
+        if (i < pts.length - 2) { /* joint pad fills the wedge, no kink gap */
+          var jp = pts[i + 1];
+          col.add(padMat, new THREE.CircleGeometry(width * 0.74, 20),
+            rawMat4(jp[0], heightAt(jp[0], jp[1]) + 0.56, jp[1], -Math.PI / 2, 0, 0));
+        }
+      }
+      return pts;
+    }
+    /* intersection: asphalt pad + zebra crossings, aligned to the
+       east-west road's true world heading */
+    function intersection(dx, dz, ewA, ewB, wEW, wNS) {
+      var c = mapPoint(dx, dz), a = mapPoint(ewA[0], ewA[1]), b = mapPoint(ewB[0], ewB[1]);
+      var ang = Math.atan2(b[1] - a[1], b[0] - a[0]);
+      var ux = Math.cos(ang), uz = Math.sin(ang), vx = -uz, vz = ux;
+      var y = heightAt(c[0], c[1]);
+      col.add(padMat, new THREE.PlaneGeometry(wNS + 8, wEW + 8),
+        rawMat4(c[0], y + 0.58, c[1], -Math.PI / 2, 0, -ang));
+      [-1, 1].forEach(function (su) {
+        for (var across = -wEW / 2 + 2.6; across < wEW / 2 - 1; across += 4.4) {
+          var px = c[0] + ux * su * (wNS / 2 + 4.6) + vx * across;
+          var pz = c[1] + uz * su * (wNS / 2 + 4.6) + vz * across;
+          col.add(zebraMat, new THREE.BoxGeometry(6.4, 0.16, 2.3),
+            rawMat4(px, heightAt(px, pz) + 0.66, pz, 0, -ang, 0));
+        }
+        for (var ac2 = -wNS / 2 + 2.6; ac2 < wNS / 2 - 1; ac2 += 4.4) {
+          var qx = c[0] + vx * su * (wEW / 2 + 4.6) + ux * ac2;
+          var qz = c[1] + vz * su * (wEW / 2 + 4.6) + uz * ac2;
+          col.add(zebraMat, new THREE.BoxGeometry(2.3, 0.16, 6.4),
+            rawMat4(qx, heightAt(qx, qz) + 0.66, qz, 0, -ang, 0));
+        }
+      });
+    }
+    /* --- straight grid: town + city (nodes at zone centres) --- */
+    var MAIN_NODES = [[-520, 430], [-260, 430], [-40, 430], [150, 430], [478, 430]];
+    var SOUTH_NODES = [[-525, 640], [-260, 640], [0, 640], [430, 640], [690, 640], [860, 640]];
+    SD.ROAD_ROUTES = { main: MAIN_NODES, arterial: SOUTH_NODES };
+    roadPath(MAIN_NODES, 24);                                   /* main street */
+    roadPath(SOUTH_NODES, 26);                                  /* south arterial town->port */
+    roadPath([[-400, 362], [-40, 362], [340, 362]], 16);        /* back lane */
+    roadPath([[70, 372], [330, 372], [590, 372]], 20);          /* city avenue */
+    roadPath([[70, 292], [330, 292], [590, 292]], 16);
+    [210, 300, 390, 478].forEach(function (ax2) {
+      roadPath([[ax2, 284], [ax2, 382], [ax2, 480]], 16);       /* city avenues N-S */
+    });
+    /* north-south avenues split by the airport (never across runway) */
+    [-260, 150].forEach(function (ax3) {
+      roadPath([[ax3, 388], [ax3, 446], [ax3, 504]], 16);
+      roadPath([[ax3, 610], [ax3, 640], [ax3, 670]], 16);
+    });
+    roadPath([[-430, 430], [-430, 560], [-430, 655]], 18);      /* west perimeter/access */
+    roadPath([[430, 430], [430, 560], [430, 655]], 18);         /* east perimeter/access */
+    roadPath([[-430, 486], [0, 486], [430, 486]], 14);          /* airport landside */
+    /* village + farm lanes: straight runs between waypoints */
     roadPath([[-400, 430], [-520, 470], [-620, 520]], 11);
     roadPath([[380, 430], [500, 405], [580, 380]], 11);
-    roadPath([[-120, 340], [-92, 224], [-64, 122]], 10);
-    roadPath([[-430, 640], [-560, 660], [-700, 690]], 12);
-    roadPath([[430, 640], [560, 640], [700, 640], [860, 640]], 24);
+    roadPath([[-120, 362], [-92, 224], [-64, 122]], 10);
+    roadPath([[-430, 640], [-520, 600], [-620, 520]], 12); /* arterial -> fishing hamlet, dry land */
     roadPath([[-260, 362], [-300, 250], [-306, 140]], 10);
-    /* v6 inter-zone highways across the enlarged countryside */
+    /* inter-zone highways: straight chords, connected at both ends */
     roadPath([[120, 430], [210, 408], [300, 392]], 24);          /* town -> city */
     roadPath([[478, 430], [560, 520], [640, 620]], 26);          /* city -> port */
-    roadPath([[-430, 430], [-430, 560], [-430, 640]], 18);       /* west airport link */
-    roadPath([[430, 430], [430, 560], [430, 640]], 18);          /* east airport link */
-    roadPath([[0, 150], [-20, 300], [-40, 396]], 20);            /* housing -> town */
+    roadPath([[0, 150], [-20, 300], [-40, 430]], 20);            /* housing -> town */
     roadPath([[-306, 128], [-180, 110], [0, 95]], 14);           /* mountain village -> housing */
-    roadPath([[-140, 684], [-100, 560], [-60, 464]], 18);        /* beach -> town */
+    roadPath([[-140, 684], [-100, 560], [-60, 430]], 18);        /* beach -> town */
     roadPath([[790, -90], [650, 80], [540, 250], [452, 330]], 20); /* farm plateau -> city */
     roadPath([[150, -150], [80, -20], [0, 60]], 14);             /* lake -> housing */
     roadPath([[580, 380], [620, 500], [660, 600]], 16);          /* east hamlet -> port */
-    /* v8 intercity highways to the new towns + second airport */
-    roadPath([[-40, 396], [0, 300], [60, 205], [180, 90], [300, -30]], 22); /* town-Kestrel-Lakeview */
-    roadPath([[300, -30], [470, -10], [700, 20], [790, -90]], 22);          /* Lakeview-Eastfield Regional */
-    roadPath([[700, 20], [650, 180], [580, 380]], 18);                       /* Eastfield-east hamlet */
-    roadPath([[-40, 430], [-260, 360], [-650, 250]], 20);                    /* town-Westmere */
-    roadPath([[-650, 250], [-560, 150], [-430, 40]], 16);                    /* Westmere-Northwatch */
-    roadPath([[-430, 40], [-306, 128], [-120, 180], [60, 205]], 16);         /* Northwatch-Kestrel */
-    roadPath([[-260, 446], [-360, 520], [-420, 610], [-430, 640]], 18);      /* town-Southgarden-airport W */
-    roadPath([[-420, 610], [-300, 660], [-140, 684]], 16);                   /* Southgarden-beach */
-    roadPath([[60, 205], [150, 310], [330, 330]], 20);                       /* Kestrel-city */
-    /* town main streets (houses face these in landmarks) */
+    /* intercity highways to the new towns + second airport */
+    roadPath([[-40, 430], [0, 300], [60, 205], [180, 90], [300, -30]], 22);
+    roadPath([[300, -30], [470, -10], [700, 20], [790, -90]], 22);
+    roadPath([[700, 20], [650, 180], [580, 380]], 18);
+    roadPath([[-40, 430], [-260, 360], [-650, 250]], 20);
+    roadPath([[-650, 250], [-560, 150], [-430, 40]], 16);
+    roadPath([[-430, 40], [-306, 128], [-120, 180], [60, 205]], 16);
+    roadPath([[-260, 446], [-360, 520], [-420, 610], [-430, 640]], 18);
+    roadPath([[-420, 610], [-300, 660], [-140, 684]], 16);
+    roadPath([[60, 205], [210, 292], [300, 372]], 20);           /* Kestrel -> city grid */
+    /* new-town main streets: straight cross through the centre node */
     [[300, -30], [60, 205], [-650, 250], [-430, 40], [-420, 610], [700, 20]].forEach(function (t) {
-      road(t[0], t[1], 210, 18);
-      road(t[0], t[1], 18, 130);
+      roadPath([[t[0] - 105, t[1]], [t[0], t[1]], [t[0] + 105, t[1]]], 18);
+      roadPath([[t[0], t[1] - 65], [t[0], t[1]], [t[0], t[1] + 65]], 18);
+      intersection(t[0], t[1], [t[0] - 105, t[1]], [t[0] + 105, t[1]], 18, 18);
     });
+    /* grid intersections with zebra crossings */
+    [210, 300, 390, 478].forEach(function (ax4) {
+      intersection(ax4, 372, [70, 372], [590, 372], 20, 16);
+      intersection(ax4, 292, [70, 292], [590, 292], 16, 16);
+    });
+    [-260, 150].forEach(function (ax5) {
+      intersection(ax5, 430, MAIN_NODES[0], MAIN_NODES[4], 24, 16);
+      intersection(ax5, 362, [-400, 362], [340, 362], 16, 16);
+      intersection(ax5, 486, [-430, 486], [430, 486], 14, 16);
+      intersection(ax5, 640, SOUTH_NODES[0], SOUTH_NODES[5], 26, 16);
+    });
+    [-430, 430].forEach(function (ax6) {
+      intersection(ax6, 486, [-430, 486], [430, 486], 14, 18);
+      intersection(ax6, 640, SOUTH_NODES[0], SOUTH_NODES[5], 26, 18);
+      intersection(ax6, 430, MAIN_NODES[0], MAIN_NODES[4], 24, 18);
+    });
+    intersection(478, 430, MAIN_NODES[0], MAIN_NODES[4], 24, 16);
+    /* placement/road audit (?audit=1): every straight run sampled for
+       water incursion + grade; one heading per run by construction */
+    SD.auditRoads = function () {
+      var samples = 0, wet = 0, maxGrade = 0, totalLen = 0, minH = 1e9;
+      SD.ROAD_SEGMENTS.forEach(function (sg) {
+        var len = Math.hypot(sg.bx - sg.ax, sg.bz - sg.az);
+        totalLen += len;
+        var n = Math.max(2, Math.round(len / 30)), prevH = null;
+        for (var i = 0; i <= n; i++) {
+          var t = i / n;
+          var h = heightAt(sg.ax + (sg.bx - sg.ax) * t, sg.az + (sg.bz - sg.az) * t);
+          samples++; if (h < 1.2) wet++;
+          if (h < minH) minH = h;
+          if (prevH !== null)
+            maxGrade = Math.max(maxGrade, Math.abs(h - prevH) / (len / n));
+          prevH = h;
+        }
+      });
+      return { segments: SD.ROAD_SEGMENTS.length, totalLen: Math.round(totalLen),
+        samples: samples, wetSamples: wet, minH: Math.round(minH * 10) / 10,
+        maxGradePct: Math.round(maxGrade * 1000) / 10 };
+    };
+    if (/[?&]audit=1/.test(location.search)) {
+      var audit = SD.auditRoads();
+      console.log('ROAD_AUDIT ' + JSON.stringify(audit));
+      document.title = 'ROAD_AUDIT ' + JSON.stringify(audit);
+    }
 
-    /* --- street lamps: main street, quay, back lane, hamlet greens --- */
+    /* --- street furniture follows the SAME straight world lines --- */
     var lampGlowMat = new THREE.MeshBasicMaterial({
       map: SD.tex.blob, transparent: true, depthWrite: false,
       color: 0xffc37a, blending: THREE.AdditiveBlending, opacity: sunset ? 0.9 : 0.35
@@ -845,57 +963,109 @@
     var bulbMat = new THREE.MeshStandardMaterial({
       color: 0x443311, emissive: 0xffb75e, emissiveIntensity: 2.4
     });
-    function lamp(lx, lz) {
-      var ly = designHeight(lx, lz);
+    function walkLine(nodes, spacing, cb) {
+      var pts = nodes.map(function (q) { return mapPoint(q[0], q[1]); });
+      var total = 0, i;
+      for (i = 0; i < pts.length - 1; i++)
+        total += Math.hypot(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1]);
+      var n = Math.max(2, Math.round(total / spacing)), idx = 0;
+      for (var k = 0; k <= n; k++) {
+        var want = total * k / n, acc = 0;
+        for (i = 0; i < pts.length - 1; i++) {
+          var seg = Math.hypot(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1]);
+          if (acc + seg >= want || i === pts.length - 2) {
+            var t = seg ? Math.min(1, (want - acc) / seg) : 0;
+            cb(pts[i][0] + (pts[i + 1][0] - pts[i][0]) * t,
+               pts[i][1] + (pts[i + 1][1] - pts[i][1]) * t,
+               Math.atan2(pts[i + 1][1] - pts[i][1], pts[i + 1][0] - pts[i][0]), idx++);
+            break;
+          }
+          acc += seg;
+        }
+      }
+      return total;
+    }
+    SD.roadWalk = walkLine;
+    function lampWorld(lx, lz) {
+      var ly = heightAt(lx, lz);
       col.add(SD.mat.metal, new THREE.CylinderGeometry(0.22, 0.32, 11, 6),
-        mat4(lx, ly + 5.5, lz));
-      col.add(bulbMat, new THREE.SphereGeometry(0.75, 10, 8), mat4(lx, ly + 11.2, lz));
+        rawMat4(lx, ly + 5.5, lz));
+      col.add(bulbMat, new THREE.SphereGeometry(0.75, 10, 8), rawMat4(lx, ly + 11.2, lz));
       var glow = new THREE.Sprite(lampGlowMat);
       glow.scale.set(11, 11, 1);
-      var gmp = mapPoint(lx, lz);
-      glow.position.set(gmp[0], heightAt(gmp[0], gmp[1]) + 11.2, gmp[1]);
+      glow.position.set(lx, ly + 11.2, lz);
       group.add(glow);
     }
-    for (var li = 0; li < 13; li++) lamp(-384 + li * 64, 430 + (li % 2 ? 11 : -11));
-    for (li = 0; li < 16; li++) lamp(-420 + li * 82, 640 + (li % 2 ? -17 : 17));
-    for (li = 0; li < 7; li++) lamp(-300 + li * 100, 362 + (li % 2 ? 8 : -8));
-    HAMLETS.forEach(function (h) { lamp(h.x, h.z); });
+    function lampLine(nodes, offset, spacing) {
+      walkLine(nodes, spacing, function (x, z, ang, i) {
+        var side = i % 2 ? 1 : -1;
+        lampWorld(x - Math.sin(ang) * offset * side, z + Math.cos(ang) * offset * side);
+      });
+    }
+    lampLine(MAIN_NODES, 15.5, 240);
+    lampLine(SOUTH_NODES, 16.5, 320);
+    lampLine([[-400, 362], [-40, 362], [340, 362]], 11, 280);
+    lampLine([[70, 372], [330, 372], [590, 372]], 13, 280);
+    HAMLETS.forEach(function (h) {
+      var mp = mapPoint(h.x, h.z); lampWorld(mp[0], mp[1]);
+    });
 
-    /* --- power poles + sagging cables, main street and quay --- */
+    /* --- power poles in one straight row beside the road --- */
     var cableMat = new THREE.LineBasicMaterial({ color: 0x22262a, transparent: true, opacity: 0.75 });
-    function powerLine(z, x0, x1, step) {
-      var pts = [];
-      for (var px = x0; px <= x1; px += step) {
-        var py = designHeight(px, z);
+    function powerLine(nodes, offset, spacing) {
+      var tops = [];
+      walkLine(nodes, spacing, function (x, z, ang) {
+        var px = x - Math.sin(ang) * offset, pz = z + Math.cos(ang) * offset;
+        var py = heightAt(px, pz);
         col.add(SD.mat.darkWood, new THREE.CylinderGeometry(0.32, 0.44, 17, 6),
-          mat4(px, py + 8.5, z));
-        col.add(SD.mat.darkWood, new THREE.BoxGeometry(6.4, 0.4, 0.4),
-          mat4(px, py + 16.2, z));
-        var pmp = mapPoint(px, z);
-        pts.push(new THREE.Vector3(pmp[0], heightAt(pmp[0], pmp[1]) + 16.2, pmp[1]));
-      }
+          rawMat4(px, py + 8.5, pz));
+        col.add(SD.mat.darkWood, new THREE.BoxGeometry(0.4, 0.4, 6.4),
+          rawMat4(px, py + 16.2, pz, 0, -ang, 0));
+        tops.push({ x: px, y: py + 16.2, z: pz, ang: ang });
+      });
       [-2.8, 2.8].forEach(function (off) {
         var line = [];
-        for (var ci = 0; ci < pts.length - 1; ci++) {
-          for (var s = 0; s <= 8; s++) {
-            var t = s / 8;
-            var p = pts[ci].clone().lerp(pts[ci + 1], t);
-            p.x += off; p.y -= Math.sin(t * Math.PI) * 2.6;
-            line.push(p);
+        for (var ci = 0; ci < tops.length - 1; ci++) {
+          for (var s2 = 0; s2 <= 8; s2++) {
+            var t = s2 / 8, a = tops[ci], b = tops[ci + 1];
+            line.push(new THREE.Vector3(
+              a.x + (b.x - a.x) * t - Math.sin(a.ang) * off,
+              a.y + (b.y - a.y) * t - Math.sin(t * Math.PI) * 2.6,
+              a.z + (b.z - a.z) * t + Math.cos(a.ang) * off));
           }
         }
         group.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(line), cableMat));
       });
     }
-    powerLine(414, -372, 372, 82);
-    powerLine(618, -380, 820, 100);
+    powerLine(MAIN_NODES, -17, 330);
+    powerLine(SOUTH_NODES, -19, 420);
 
-    /* --- parked cars along the streets --- */
+    /* --- parked cars parallel to the straight kerb --- */
     var carMats = [SD.mat.planeTeal, SD.mat.planeAccent, SD.mat.trim, SD.mat.plaster[9]];
-    [[-210, 419, 0], [-64, 441, Math.PI], [238, 419, 0], [318, 441, Math.PI],
-     [-168, 624, 0], [92, 656, Math.PI], [262, 624, 0]].forEach(function (cp, ci) {
-      var cy = designHeight(cp[0], cp[1]);
-      var M = mat4(cp[0], cy + 0.4, cp[1], 0, cp[2], 0);
+    [[MAIN_NODES, 0.18, -8.6], [MAIN_NODES, 0.42, 8.6], [MAIN_NODES, 0.68, -8.6],
+     [MAIN_NODES, 0.86, 8.6], [SOUTH_NODES, 0.3, -9.4], [SOUTH_NODES, 0.55, 9.4],
+     [SOUTH_NODES, 0.78, -9.4]].forEach(function (cp, ci) {
+      var placed = null;
+      var pts = cp[0].map(function (q) { return mapPoint(q[0], q[1]); });
+      var total = 0, i;
+      for (i = 0; i < pts.length - 1; i++)
+        total += Math.hypot(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1]);
+      var want = total * cp[1], acc = 0;
+      for (i = 0; i < pts.length - 1 && !placed; i++) {
+        var seg = Math.hypot(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1]);
+        if (acc + seg >= want) {
+          var t = (want - acc) / seg;
+          var ang = Math.atan2(pts[i + 1][1] - pts[i][1], pts[i + 1][0] - pts[i][0]);
+          placed = {
+            x: pts[i][0] + (pts[i + 1][0] - pts[i][0]) * t - Math.sin(ang) * cp[2],
+            z: pts[i][1] + (pts[i + 1][1] - pts[i][1]) * t + Math.cos(ang) * cp[2],
+            ang: ang
+          };
+        }
+        acc += seg;
+      }
+      var M = rawMat4(placed.x, heightAt(placed.x, placed.z) + 0.95, placed.z,
+        0, -placed.ang + (cp[2] > 0 ? Math.PI : 0), 0);
       function A(mat, geo, x, y, z, rx, ry, rz) {
         col.add(mat, geo, M.clone().multiply(mat4(x, y, z, rx, ry, rz)));
       }

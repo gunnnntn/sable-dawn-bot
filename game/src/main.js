@@ -995,7 +995,8 @@
       return { placements: total, suspectParts: Object.values(byKey).reduce(function(a,b){return a+b;},0),
         byKey: byKey, suspects: suspects,
         instanced: instTotal, instancedInWater: instWet, instancedSamples: instSamples,
-        runway: SD.RUNWAY, scale: SD.WORLD_SCALE };
+        runway: SD.RUNWAY, scale: SD.WORLD_SCALE,
+        roads: SD.auditRoads ? SD.auditRoads() : null };
     },
     systems: function () {
       return {
