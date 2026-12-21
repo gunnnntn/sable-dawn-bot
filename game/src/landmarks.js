@@ -33,15 +33,38 @@
     var r = SD.rng(seed);
     return canvasTex(256, 512, function (x) {
       x.fillStyle = base; x.fillRect(0, 0, 256, 512);
+      /* soft vertical shading so the slab stops reading as one flat box */
+      var grad = x.createLinearGradient(0, 0, 256, 0);
+      grad.addColorStop(0, 'rgba(0,0,0,0.20)');
+      grad.addColorStop(0.35, 'rgba(255,255,255,0.07)');
+      grad.addColorStop(1, 'rgba(0,0,0,0.13)');
+      x.fillStyle = grad; x.fillRect(0, 0, 256, 512);
       for (var row = 0; row < 24; row++) {
+        /* floor slab line */
+        x.fillStyle = 'rgba(0,0,0,0.18)';
+        x.fillRect(0, 10 + row * 21, 256, 2);
         for (var col = 0; col < 8; col++) {
           var lit = r() < litRatio;
-          x.fillStyle = lit ? (r() < 0.75 ? '#ffc37a' : '#ffe6b0') : '#22343e';
-          x.globalAlpha = lit ? 0.95 : 0.9;
-          x.fillRect(14 + col * 30, 14 + row * 21, 19, 12);
+          var warm = r();
+          x.fillStyle = lit
+            ? (warm < 0.55 ? '#ffc37a' : warm < 0.85 ? '#ffe6b0' : '#cfe4ee')
+            : (r() < 0.5 ? '#22343e' : '#2c4250');
+          x.globalAlpha = lit ? 0.75 + r() * 0.25 : 0.9;
+          /* some bays are wider / taller — no identical window grid */
+          var ww = r() < 0.18 ? 25 : 17 + r() * 4;
+          var wh = r() < 0.14 ? 15 : 11 + r() * 3;
+          x.fillRect(13 + col * 30, 13 + row * 21, ww, wh);
+          if (r() < 0.3) { /* half-drawn blind */
+            x.fillStyle = 'rgba(20,26,30,0.45)';
+            x.fillRect(13 + col * 30, 13 + row * 21, ww, wh * 0.45);
+          }
         }
       }
       x.globalAlpha = 1;
+      /* darker ground floor + parapet shadow break the repeat at both ends */
+      x.fillStyle = 'rgba(0,0,0,0.28)'; x.fillRect(0, 478, 256, 34);
+      x.fillStyle = 'rgba(255,240,210,0.20)'; x.fillRect(0, 0, 256, 5);
+      x.fillStyle = 'rgba(0,0,0,0.22)'; x.fillRect(0, 5, 256, 4);
     });
   }
 
@@ -95,9 +118,36 @@
     function groundY(x, z) { return H(x, z); }
     function tower(mat, x, z, w, d, h, ry) {
       var y = groundY(x, z);
+      /* deterministic per-tower variation from position (no rng stream
+         shift, so the rest of the world — roads included — is untouched) */
+      var hv = Math.abs(Math.sin(x * 12.9898 + z * 78.233) * 43758.5453) % 1;
       box(M.concrete, w + 3, 2, d + 3, x, y + 1, z, ry);
       A(mat, new THREE.BoxGeometry(w, h, d), x, y + 2 + h / 2, z, 0, ry || 0, 0);
-      box(M.concrete, w * 0.5, 4, d * 0.5, x, y + 2 + h + 2, z, ry);
+      /* cornice slab: every tower gets a readable roofline, not a cut-off box */
+      box(M.concrete, w + 1.6, 1.4, d + 1.6, x, y + 2 + h + 0.7, z, ry);
+      if (hv < 0.34) { /* setback crown */
+        box(mat, w * 0.62, 5 + hv * 9, d * 0.62, x, y + 2 + h + 1.4 + (5 + hv * 9) / 2, z, ry);
+        box(M.concrete, w * 0.4, 2.4, d * 0.4, x, y + 2 + h + 1.4 + (5 + hv * 9) + 1.2, z, ry);
+      } else if (hv < 0.58) { /* pitched cap */
+        A(SD.mat.roofs[1], new THREE.ConeGeometry(Math.max(w, d) * 0.62, 6 + hv * 7, 4),
+          x, y + 2 + h + 1.4 + (6 + hv * 7) / 2, z, 0, (ry || 0) + Math.PI / 4, 0);
+      } else if (hv < 0.82) { /* plant room + antenna */
+        box(M.concrete, w * 0.5, 4, d * 0.5, x, y + 2 + h + 3.4, z, ry);
+        A(M.concrete, new THREE.CylinderGeometry(0.22, 0.34, 11, 5),
+          x + w * 0.18, y + 2 + h + 5.4 + 5.5, z, 0, 0, 0);
+        A(M.red, new THREE.SphereGeometry(0.65, 8, 6),
+          x + w * 0.18, y + 2 + h + 16.6, z, 0, 0, 0);
+      } else { /* water tank on legs */
+        box(M.concrete, w * 0.44, 3, d * 0.44, x, y + 2 + h + 2.9, z, ry);
+        A(M.teal, new THREE.CylinderGeometry(Math.min(w, d) * 0.2, Math.min(w, d) * 0.2, 4.6, 10),
+          x, y + 2 + h + 4.4 + 2.3, z, 0, 0, 0);
+        A(SD.mat.roofs[0], new THREE.ConeGeometry(Math.min(w, d) * 0.24, 2.2, 10),
+          x, y + 2 + h + 9 + 1.1, z, 0, 0, 0);
+      }
+      /* entrance canopy on the street face */
+      var ca = ry || 0;
+      box(M.concrete, Math.min(w * 0.55, 16), 0.7, 4.5,
+        x + Math.sin(ca) * (d / 2 + 2), y + 6.4, z + Math.cos(ca) * (d / 2 + 2), ca);
       return y + 2 + h;
     }
     function simpleHouse(x, z, ry, s, wallMat, roofMat, stilt) {

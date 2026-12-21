@@ -99,10 +99,23 @@
   for (var ci = 0; ci < 3; ci++) strip += 'N · · · NE · · · E · · · SE · · · S · · · SW · · · W · · · NW · · · ';
   el.compassStrip.textContent = strip;
   var bannerTimer = 0;
-  function banner(main, sub) {
+  /* minor = settings feedback (camera/time/flaps...): smaller, shorter.
+     Major banners are for events the pilot must not miss. */
+  function banner(main, sub, minor) {
     el.banner.innerHTML = main + (sub ? '<small>' + sub + '</small>' : '');
+    el.banner.className = minor ? 'minor' : '';
     el.banner.style.opacity = 1;
-    bannerTimer = 2.6;
+    bannerTimer = minor ? 1.1 : 2.6;
+  }
+  /* contextual HUD timers (seconds on state.time) */
+  var helpUntil = 0, atcUntil = 0;
+  function showHelp(sec) {
+    document.body.classList.remove('help-hidden');
+    helpUntil = state.time + sec;
+  }
+  function showATC(sec) {
+    document.body.classList.add('atc-show');
+    atcUntil = state.time + sec;
   }
   function missionText() {
     if (state.mission) {
@@ -137,6 +150,7 @@
     el.fuelFill.style.width = state.fuel + '%';
     el.hullFill.style.width = state.hull + '%';
     el.thrFill.style.width = (state.throttle * 100) + '%';
+    document.body.classList.toggle('hull-damaged', state.hull < 99.5);
     el.fuelVal.textContent = Math.round(state.fuel) + '%';
     el.hullVal.textContent = Math.round(state.hull) + '%';
     el.thrVal.textContent = Math.round(state.throttle * 100) + '%';
@@ -321,38 +335,43 @@
     if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].indexOf(e.code) >= 0) e.preventDefault();
     if (e.code === 'KeyC' && running) {
       camMode = (camMode + 1) % 3;
-      banner(['CHASE CAMERA', 'COCKPIT', 'SIDE CAMERA'][camMode], '');
+      banner(['CHASE CAMERA', 'COCKPIT', 'SIDE CAMERA'][camMode], '', true);
       bannerTimer = 1.1;
     }
-    if (e.code === 'KeyR') { resetState(); running = true; el.overlay.style.display = 'none'; }
+    if (e.code === 'KeyR') { resetState(); running = true; el.overlay.style.display = 'none'; showHelp(8); }
     if (['Digit1', 'Digit2', 'Digit3', 'Digit4'].indexOf(e.code) >= 0) {
       newMission(parseInt(e.code.slice(5), 10) - 1);
     }
-    if (e.code === 'KeyT') { banner('TIME', weather.cycleTime().toUpperCase()); bannerTimer = 1.2; }
-    if (e.code === 'KeyY') { banner('WEATHER', weather.cycleWeather().toUpperCase()); bannerTimer = 1.2; }
+    if (e.code === 'KeyT') { banner('TIME', weather.cycleTime().toUpperCase(), true); bannerTimer = 1.2; }
+    if (e.code === 'KeyY') { banner('WEATHER', weather.cycleWeather().toUpperCase(), true); bannerTimer = 1.2; }
     if (e.code === 'KeyP') {
       autopilot = !autopilot;
-      banner(autopilot ? 'AUTOPILOT ON' : 'AUTOPILOT OFF', autopilot ? 'ALT + HEADING TO NEXT RING' : '');
+      banner(autopilot ? 'AUTOPILOT ON' : 'AUTOPILOT OFF', autopilot ? 'ALT + HEADING TO NEXT RING' : '', true);
       bannerTimer = 1.4;
     }
-    if (e.code === 'KeyF') { flaps = (flaps + 1) % 3; banner('FLAPS', ['UP', 'TAKEOFF', 'LANDING'][flaps]); bannerTimer = 1; }
-    if (e.code === 'KeyG') { gearDown = !gearDown; banner('GEAR', gearDown ? 'DOWN · THREE GREEN' : 'UP'); bannerTimer = 1; }
-    if (e.code === 'KeyI') { engineOn = !engineOn; banner('ENGINE', engineOn ? 'STARTED · RPM RISING' : 'SHUTDOWN'); bannerTimer = 1.2; }
+    if (e.code === 'KeyF') { flaps = (flaps + 1) % 3; banner('FLAPS', ['UP', 'TAKEOFF', 'LANDING'][flaps], true); bannerTimer = 1; }
+    if (e.code === 'KeyG') { gearDown = !gearDown; banner('GEAR', gearDown ? 'DOWN · THREE GREEN' : 'UP', true); bannerTimer = 1; }
+    if (e.code === 'KeyI') { engineOn = !engineOn; banner('ENGINE', engineOn ? 'STARTED · RPM RISING' : 'SHUTDOWN', true); bannerTimer = 1.2; }
     if (e.code === 'KeyN') {
       muted = !muted;
       if (audio.master) audio.master.gain.value = muted ? 0 : 0.5;
-      banner('SOUND', muted ? 'MUTED' : 'ON'); bannerTimer = 0.9;
+      banner('SOUND', muted ? 'MUTED' : 'ON', true); bannerTimer = 0.9;
     }
     if (e.code === 'KeyM') {
       var show = el.bigmap.style.display !== 'flex';
       el.bigmap.style.display = show ? 'flex' : 'none';
       if (show) drawMap(el.bigmapCanvas, true);
     }
-    if (e.code === 'KeyV') { camMode = (camMode + 1) % 5; banner(['CHASE', 'COCKPIT', 'SIDE', 'WING', 'TOWER'][camMode] + ' CAMERA', ''); bannerTimer = 1; }
+    if (e.code === 'KeyV') { camMode = (camMode + 1) % 5; banner(['CHASE', 'COCKPIT', 'SIDE', 'WING', 'TOWER'][camMode] + ' CAMERA', '', true); bannerTimer = 1; }
+    if (e.code === 'KeyH') {
+      var full = document.body.classList.toggle('big-hud');
+      banner(full ? 'FULL HUD' : 'MINIMAL HUD', full ? 'ALL INSTRUMENTS' : 'H FOR FULL HUD', true);
+      showHelp(6);
+    }
     if (e.code === 'KeyL') {
       var modes = ['BEGINNER', 'NORMAL', 'REALISTIC', 'FULL'];
       difficulty = modes[(modes.indexOf(difficulty) + 1) % modes.length];
-      banner('DIFFICULTY', difficulty + (difficulty === 'BEGINNER' ? ' · ASSISTED + UNLIMITED FUEL' : ''));
+      banner('DIFFICULTY', difficulty + (difficulty === 'BEGINNER' ? ' · ASSISTED + UNLIMITED FUEL' : ''), true);
       bannerTimer = 1.4;
     }
   });
@@ -363,6 +382,7 @@
     el.overlay.style.display = 'none';
     running = true;
     banner('MAIL RUN', 'SIX RINGS · THEN HOME');
+    showHelp(12); showATC(7);
   });
   /* touch controls drive the same key state as the keyboard */
   document.querySelectorAll('#touch button').forEach(function (btn) {
@@ -897,6 +917,10 @@
       bannerTimer -= dt;
       if (bannerTimer <= 0) el.banner.style.opacity = 0;
     }
+    if (running && state.time > helpUntil && !document.body.classList.contains('big-hud')) {
+      document.body.classList.add('help-hidden');
+    }
+    if (running && state.time > atcUntil) document.body.classList.remove('atc-show');
     vspeedFpm = dt > 0 ? (state.pos.y - prevY) / dt * 196.85 : 0;
     prevY = state.pos.y;
     weather.update(worldTime, dt, state.pos);
@@ -917,6 +941,7 @@
           Math.round(72 + state.throttle * 48) + '°C · BATT 28V · HYD ' +
           (gearDown ? '3000' : '2850') + ' psi · FUEL PUMP ON · ATIS ' + weather.label()
         : ATC_LINES[(Math.random() * ATC_LINES.length) | 0];
+      showATC(6);
       tone(1240, 0.09, 'sine', 0.05);
     }
     world.update(worldTime, dt, state.wind, state.pos);

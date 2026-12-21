@@ -402,22 +402,29 @@
   }
 
   function cloudPuff() {
+    /* many small, faint, wide-spread puffs: a soft layered cloud,
+       not one opaque white blob with a hard silhouette */
     var r = rng(3434), c = canvas(256, 128), x = c.getContext('2d');
     x.clearRect(0, 0, 256, 128);
-    for (var i = 0; i < 42; i++) {
-      var px = 34 + r() * 188, py = 44 + r() * 44, rad = 16 + r() * 34;
-      var g = x.createRadialGradient(px, py - rad * 0.25, 0, px, py, rad);
-      g.addColorStop(0, 'rgba(255,252,248,0.55)');
-      g.addColorStop(0.7, 'rgba(240,238,240,0.22)');
-      g.addColorStop(1, 'rgba(230,228,235,0)');
+    for (var i = 0; i < 90; i++) {
+      var px = 16 + r() * 224;
+      /* denser near the middle, thinning toward the edges */
+      var edge = 1 - Math.abs(px - 128) / 128;
+      var py = 58 + (r() - 0.5) * 34 * (0.4 + edge);
+      var rad = 9 + r() * 24;
+      var a = 0.10 + 0.30 * edge * r();
+      var g = x.createRadialGradient(px, py - rad * 0.3, 0, px, py, rad);
+      g.addColorStop(0, 'rgba(255,252,248,' + a.toFixed(3) + ')');
+      g.addColorStop(0.65, 'rgba(242,240,242,' + (a * 0.45).toFixed(3) + ')');
+      g.addColorStop(1, 'rgba(232,230,236,0)');
       x.fillStyle = g;
       x.fillRect(px - rad, py - rad, rad * 2, rad * 2);
     }
-    for (var j = 0; j < 20; j++) { /* grey belly */
-      var bx = 44 + r() * 168, by = 78 + r() * 22, br = 14 + r() * 26;
+    for (var j = 0; j < 26; j++) { /* faint warm-grey belly */
+      var bx = 30 + r() * 196, by = 76 + r() * 18, br = 10 + r() * 20;
       var bg = x.createRadialGradient(bx, by, 0, bx, by, br);
-      bg.addColorStop(0, 'rgba(150,152,168,0.20)');
-      bg.addColorStop(1, 'rgba(150,152,168,0)');
+      bg.addColorStop(0, 'rgba(158,154,166,0.10)');
+      bg.addColorStop(1, 'rgba(158,154,166,0)');
       x.fillStyle = bg;
       x.fillRect(bx - br, by - br, br * 2, br * 2);
     }

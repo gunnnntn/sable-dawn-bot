@@ -1759,15 +1759,19 @@
   function buildAtmosphere(scene, smokeSources) {
     var r = SD.rng(24680);
     var clouds = [];
-    var cloudMat = new THREE.SpriteMaterial({
-      map: SD.tex.cloud, transparent: true, depthWrite: false, opacity: 0.85, fog: false
+    /* three soft tints/opacities so no two clouds read as the same blob */
+    var cloudMats = [0.5, 0.62, 0.74].map(function (op, mi) {
+      return new THREE.SpriteMaterial({
+        map: SD.tex.cloud, transparent: true, depthWrite: false, opacity: op, fog: false,
+        color: [0xfff2e2, 0xffffff, 0xf2e8ee][mi]
+      });
     });
     for (var i = 0; i < 26; i++) {
-      var sp = new THREE.Sprite(cloudMat);
+      var sp = new THREE.Sprite(cloudMats[i % 3]);
       var ang = r() * 6.3, rad = 2600 + r() * 9000;
       sp.position.set(Math.cos(ang) * rad, 520 + r() * 320, Math.sin(ang) * rad);
-      var w = 620 + r() * 900;
-      sp.scale.set(w, w * 0.36, 1);
+      var w = 700 + r() * 1000;
+      sp.scale.set(w, w * 0.29, 1);
       sp.userData.drift = 2.2 + r() * 3.4;
       scene.add(sp);
       clouds.push(sp);
