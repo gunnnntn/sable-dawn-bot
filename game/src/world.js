@@ -38,17 +38,17 @@
     return t * t * (3 - 2 * t);
   }
 
-  /* v7: playable map AREA is 10x v5. Zone anchors move apart by
-     sqrt(10)=3.162 while intra-zone layout is preserved: mapPoint is a
+  /* v8: playable map AREA is 20x v5 (2x v7). Zone anchors move apart by
+     sqrt(20)=4.472 while intra-zone layout is preserved: mapPoint is a
      smooth anchor deformation, so buildings/houses keep their local
      spacing and only the countryside between zones stretches.
      CRITICAL (v6 bug: a house sat in the sea): terrain height is
      evaluated through the INVERSE deformation, so the shoreline,
      lake and riverbanks warp exactly with the placed objects.
      heightAt(mapPoint(x,z)) === designHeight(x,z) by construction. */
-  var WORLD_SCALE = Math.sqrt(10);
+  var WORLD_SCALE = Math.sqrt(20);
   SD.WORLD_SCALE = WORLD_SCALE;
-  SD.WORLD_EXTENT = 8200;
+  SD.WORLD_EXTENT = 11600;
   SD.PLACEMENTS = []; /* placement-audit log: {kind,x,y,z} world coords */
   /* [x, z] or [x, z, anchorX, anchorZ]: sub-anchors share their zone
      anchor displacement so airport/beach/port furniture keeps its exact
@@ -62,12 +62,16 @@
     [-470, 716, -140, 724], [205, 716, -140, 724],
     [490, 742, 690, 640], [890, 742, 690, 640],
     [210, 292, 330, 330], [478, 452, 330, 330],
-    [-380, 396, -40, 430], [300, 464, -40, 430]
+    [-380, 396, -40, 430], [300, 464, -40, 430],
+    /* v8 new towns / airfields: own anchors, local spacing preserved */
+    [300, -30], [60, 205], [-650, 250], [-430, 40], [-420, 610], [700, 20],
+    [-650, 330, -650, 250], [-430, 115, -430, 40], [-420, 545, -420, 610],
+    [-60, 196, 60, 205], [790, -90, 700, 20]
   ];
   /* Gaussian displacement field: each zone anchor carries its
      (scale-1)*anchor displacement, blended smoothly (sigma 260).
      Unlike the v6 inverse-distance blend this field is injective at
-     sqrt(10) (Jacobian determinant > 2 everywhere, verified), so the
+     sqrt(20) (Jacobian determinant > 3.4 everywhere, verified), so the
      inverse below is exact and terrain/objects cannot disagree.
      Far from every anchor it blends to pure radial scaling. */
   function mapPoint(x, z) {
@@ -91,10 +95,10 @@
      Gaussian displacement field is injective, residual < 0.1) */
   function designPoint(wx, wz) {
     var x = wx / WORLD_SCALE, z = wz / WORLD_SCALE;
-    for (var i = 0; i < 12; i++) {
+    for (var i = 0; i < 8; i++) {
       var mp = mapPoint(x, z);
       var ex = wx - mp[0], ez = wz - mp[1];
-      if (ex * ex + ez * ez < 0.0025) break;
+      if (ex * ex + ez * ez < 0.01) break;
       var h = 2, pa = mapPoint(x + h, z), pb = mapPoint(x, z + h);
       var j00 = (pa[0] - mp[0]) / h, j10 = (pa[1] - mp[1]) / h;
       var j01 = (pb[0] - mp[0]) / h, j11 = (pb[1] - mp[1]) / h;
@@ -113,6 +117,39 @@
   var runwayMp = mapPoint(0, 560);
   var RUNWAY = { x: runwayMp[0], z: runwayMp[1], len: 720, wid: 58, h: 7 };
   SD.RUNWAY = RUNWAY;
+  /* v8 airfield network (design coords -> mapped once). heading is the
+     runway axis angle in design space; h is bench height. */
+  SD.TOWNS = [
+    { name: 'Sable City', x: 330, z: 330 }, { name: 'Harbour Town', x: -40, z: 430 },
+    { name: 'East Port', x: 690, z: 640 }, { name: 'Beach Resort', x: -140, z: 724 },
+    { name: 'Lakeview', x: 300, z: -30 }, { name: 'Kestrel Vale', x: 60, z: 205 },
+    { name: 'Westmere', x: -650, z: 250 }, { name: 'Northwatch', x: -430, z: 40 },
+    { name: 'Southgarden', x: -420, z: 610 }, { name: 'Eastfield', x: 700, z: 20 },
+    { name: 'Mountain Village', x: -306, z: 128 }
+  ];
+  SD.AIRFIELDS = [
+    { name: 'Sable Intl', code: 'SBL', x: 0, z: 560, len: 720, wid: 58, h: 7, heading: 0, kind: 'airport' },
+    { name: 'Eastfield Regional', code: 'EFR', x: 790, z: -90, len: 560, wid: 44, h: 96, heading: -0.3, kind: 'airport' },
+    { name: 'Kestrel Vale Strip', code: 'KVS', x: -60, z: 196, len: 320, wid: 30, h: 58, heading: 0.24, kind: 'strip' },
+    { name: 'Westmere Strip', code: 'WMS', x: -650, z: 330, len: 300, wid: 28, h: 88, heading: 0.12, kind: 'strip' },
+    { name: 'Northwatch Strip', code: 'NWS', x: -430, z: 115, len: 280, wid: 28, h: 158, heading: -0.18, kind: 'strip' },
+    { name: 'Southgarden Strip', code: 'SGS', x: -420, z: 545, len: 300, wid: 28, h: 12, heading: 0.08, kind: 'strip' }
+  ];
+  SD.AIRFIELDS.forEach(function (a) {
+    var mp = mapPoint(a.x, a.z);
+    /* world runway axis: deform the two design-space threshold points
+       so the visual strip, landing test and AI routes share one axis
+       (the deformation rotates the design heading slightly) */
+    var ax = Math.cos(a.heading), az = Math.sin(a.heading);
+    var p1 = mapPoint(a.x - ax * a.len / 2, a.z - az * a.len / 2);
+    var p2 = mapPoint(a.x + ax * a.len / 2, a.z + az * a.len / 2);
+    var vx = p2[0] - p1[0], vz = p2[1] - p1[1];
+    var vl = Math.hypot(vx, vz) || 1;
+    a.axisX = vx / vl; a.axisZ = vz / vl;
+    if (a.heading === 0) { a.axisX = 1; a.axisZ = 0; } /* main strip mesh is unrotated */
+    a.worldHeading = Math.atan2(a.axisZ, a.axisX);
+    a.dx = a.x; a.dz = a.z; a.x = mp[0]; a.z = mp[1];
+  });
 
   function rawHeight(x, z) { /* design-space height (v5 island) */
     var d = Math.sqrt(x * x + z * z);
@@ -151,6 +188,20 @@
     var flatP = smooth(470, 540, x) * smooth(930, 860, x) *
       smooth(500, 560, z) * smooth(750, 705, z);
     h = h * (1 - flatP) + 6.5 * flatP;
+    /* v8 town + airfield benches: flat, drained building ground so new
+       settlements/strips sit on land with sensible spacing */
+    var benches = [
+      [300, -30, 150, 95, 132], [60, 205, 150, 90, 58], [-650, 250, 145, 95, 92],
+      [-430, 40, 140, 90, 164], [-420, 610, 145, 85, 11], [700, 20, 155, 95, 92],
+      [790, -90, 330, 95, 96], [-60, 196, 190, 62, 58], [-650, 330, 180, 58, 88],
+      [-430, 115, 170, 56, 158], [-420, 545, 180, 58, 12]
+    ];
+    for (var bi = 0; bi < benches.length; bi++) {
+      var b = benches[bi];
+      var f = smooth(b[2], b[2] * 0.62, Math.abs(x - b[0])) *
+        smooth(b[3], b[3] * 0.58, Math.abs(z - b[1]));
+      h = h * (1 - f * 0.92) + b[4] * f * 0.92;
+    }
     return h;
   }
   SD.designHeight = designHeight;
@@ -170,7 +221,7 @@
       sunCol: { value: new THREE.Color(sunset ? 0xffb066 : 0xfff2d8) }
     };
     var sky = new THREE.Mesh(
-      new THREE.SphereGeometry(15000, 32, 18),
+      new THREE.SphereGeometry(22000, 32, 18),
       new THREE.ShaderMaterial({
         side: THREE.BackSide, depthWrite: false, fog: false,
         uniforms: uniforms,
@@ -209,17 +260,20 @@
   };
 
   function buildTerrain(scene) {
-    var SIZE = 8600, SEG = 230;
+    /* Build in DESIGN space then deform vertices once: exact heights
+       with no Newton inverse per vertex (v8 load-time optimisation). */
+    var SIZE = 2750, SEG = 280;
     var geo = new THREE.PlaneGeometry(SIZE, SIZE, SEG, SEG);
     geo.rotateX(-Math.PI / 2);
     var pos = geo.attributes.position;
     var colors = new Float32Array(pos.count * 3);
     var heights = new Float32Array(pos.count);
     for (var i = 0; i < pos.count; i++) {
-      var x = pos.getX(i), z = pos.getZ(i);
-      var h = heightAt(x, z);
+      var dx = pos.getX(i), dz = pos.getZ(i);
+      var h = designHeight(dx, dz);
+      var mp = mapPoint(dx, dz);
       heights[i] = h;
-      pos.setY(i, h);
+      pos.setXYZ(i, mp[0], h, mp[1]);
     }
     geo.computeVertexNormals();
     var nor = geo.attributes.normal;
@@ -249,9 +303,9 @@
     var mat = SD.mat.ground.clone();
     mat.vertexColors = true;
     mat.map = SD.mat.ground.map.clone();
-    mat.map.repeat.set(288, 288);
+    mat.map.repeat.set(408, 408);
     mat.normalMap = SD.mat.ground.normalMap.clone();
-    mat.normalMap.repeat.set(288, 288);
+    mat.normalMap.repeat.set(408, 408);
     mat.normalScale = new THREE.Vector2(0.32, 0.32);
     var mesh = new THREE.Mesh(geo, mat);
     mesh.receiveShadow = true;
@@ -261,15 +315,17 @@
 
   /* ---------- sea ---------- */
   function buildSea(scene) {
-    var geo = new THREE.PlaneGeometry(23000, 23000, 72, 72);
+    var geo = new THREE.PlaneGeometry(7800, 7800, 72, 72);
     geo.rotateX(-Math.PI / 2);
     var pos = geo.attributes.position;
     var colors = new Float32Array(pos.count * 3);
     var shallow = new THREE.Color(0x237a8c), mid = new THREE.Color(0x175d82), deep = new THREE.Color(0x0e4066);
     var c = new THREE.Color();
     for (var i = 0; i < pos.count; i++) {
-      var x = pos.getX(i), z = pos.getZ(i);
-      var depth = -heightAt(x, z);
+      var dx = pos.getX(i), dz = pos.getZ(i);
+      var mp = mapPoint(dx, dz);
+      pos.setXYZ(i, mp[0], 0, mp[1]);
+      var depth = -designHeight(dx, dz);
       if (depth < 14) c.copy(shallow).lerp(mid, smooth(0, 14, depth));
       else c.copy(mid).lerp(deep, smooth(14, 60, depth));
       colors[i * 3] = c.r; colors[i * 3 + 1] = c.g; colors[i * 3 + 2] = c.b;
@@ -280,14 +336,14 @@
       normalMap: SD.tex.waterNormal, normalScale: new THREE.Vector2(0.55, 0.55),
       transparent: true, opacity: 0.97
     });
-    mat.normalMap.repeat.set(180, 180);
+    mat.normalMap.repeat.set(260, 260);
     mat.onBeforeCompile = function (sh) {
       sh.fragmentShader = sh.fragmentShader.replace(
         '#include <emissivemap_fragment>',
         ['#include <emissivemap_fragment>',
          'vec3 Vv = normalize(vViewPosition);',
          'float fres = pow(1.0 - abs(Vv.y), 3.0);',
-         'float distFade = smoothstep(8000.0, 2400.0, length(vViewPosition));',
+         'float distFade = smoothstep(11500.0, 3400.0, length(vViewPosition));',
          'totalEmissiveRadiance += vec3(0.45, 0.58, 0.68) * fres * 0.35 * distFade;'
         ].join('\n'));
     };
@@ -306,7 +362,7 @@
       var pts = [];
       for (var a = 0; a <= 128; a++) {
         var ang = a / 128 * Math.PI * 2;
-        var lo = 200, hi = 4900;
+        var lo = 200, hi = 7200;
         for (var it = 0; it < 22; it++) {
           var midR = (lo + hi) / 2;
           if (heightAt(Math.cos(ang) * midR, Math.sin(ang) * midR) > 0.6) lo = midR; else hi = midR;
@@ -765,6 +821,21 @@
     roadPath([[790, -90], [650, 80], [540, 250], [452, 330]], 20); /* farm plateau -> city */
     roadPath([[150, -150], [80, -20], [0, 60]], 14);             /* lake -> housing */
     roadPath([[580, 380], [620, 500], [660, 600]], 16);          /* east hamlet -> port */
+    /* v8 intercity highways to the new towns + second airport */
+    roadPath([[-40, 396], [0, 300], [60, 205], [180, 90], [300, -30]], 22); /* town-Kestrel-Lakeview */
+    roadPath([[300, -30], [470, -10], [700, 20], [790, -90]], 22);          /* Lakeview-Eastfield Regional */
+    roadPath([[700, 20], [650, 180], [580, 380]], 18);                       /* Eastfield-east hamlet */
+    roadPath([[-40, 430], [-260, 360], [-650, 250]], 20);                    /* town-Westmere */
+    roadPath([[-650, 250], [-560, 150], [-430, 40]], 16);                    /* Westmere-Northwatch */
+    roadPath([[-430, 40], [-306, 128], [-120, 180], [60, 205]], 16);         /* Northwatch-Kestrel */
+    roadPath([[-260, 446], [-360, 520], [-420, 610], [-430, 640]], 18);      /* town-Southgarden-airport W */
+    roadPath([[-420, 610], [-300, 660], [-140, 684]], 16);                   /* Southgarden-beach */
+    roadPath([[60, 205], [150, 310], [330, 330]], 20);                       /* Kestrel-city */
+    /* town main streets (houses face these in landmarks) */
+    [[300, -30], [60, 205], [-650, 250], [-430, 40], [-420, 610], [700, 20]].forEach(function (t) {
+      road(t[0], t[1], 210, 18);
+      road(t[0], t[1], 18, 130);
+    });
 
     /* --- street lamps: main street, quay, back lane, hamlet greens --- */
     var lampGlowMat = new THREE.MeshBasicMaterial({
@@ -1134,7 +1205,7 @@
     return out;
   }
   function mat4(x, y, z, rx, ry, rz, sx, sy, sz) {
-    /* design-space translations are deformed to the 10x map; small local
+    /* design-space translations are deformed to the 20x map; small local
        offsets (house/tree/aircraft parts) pass through untouched */
     if (!SD._rawCoords && Math.hypot(x, z) > 95) {
       var mp = mapPoint(x, z);
@@ -1293,17 +1364,30 @@
 
   function buildVegetation(scene) {
     var r = SD.rng(13579);
+    SD.LOD_ITEMS = SD.LOD_ITEMS || [];
+    function registerLOD(mesh, pts, maxDist, shadowDist, maxAlt) {
+      var cx = 0, cz = 0;
+      pts.forEach(function (q) { cx += q[0]; cz += q[2]; });
+      if (pts.length) { cx /= pts.length; cz /= pts.length; }
+      mesh.userData.lod = { x: cx, z: cz, maxDist: maxDist, shadowDist: shadowDist, maxAlt: maxAlt || 1e9 };
+      SD.LOD_ITEMS.push(mesh);
+    }
     var dummy = new THREE.Object3D();
     var col = new THREE.Color();
-    function slopeAt(x, z) {
+    function slopeAt(x, z, design) {
       var d = 7;
+      if (design) {
+        return Math.max(
+          Math.abs(designHeight(design[0] + d, design[1]) - designHeight(design[0] - d, design[1])),
+          Math.abs(designHeight(design[0], design[1] + d) - designHeight(design[0], design[1] - d))) / (2 * d * WORLD_SCALE);
+      }
       return Math.max(
         Math.abs(heightAt(x + d, z) - heightAt(x - d, z)),
         Math.abs(heightAt(x, z + d) - heightAt(x, z - d))) / (2 * d);
     }
-    function clearOfTown(x, z) {
+    function clearOfTown(x, z, design) {
       if (Math.abs(z - RUNWAY.z) < 105 && Math.abs(x - RUNWAY.x) < 470) return false; /* airport */
-      var dp = designPoint(x, z), dx = dp[0], dz = dp[1]; /* design-space zone boxes */
+      var dp = design || designPoint(x, z), dx = dp[0], dz = dp[1]; /* design-space zone boxes */
       if (dz > 350 && dz < 505 && dx > -285 && dx < 215) return false;       /* town */
       if (dz > 225 && dz < 445 && dx > 185 && dx < 490) return false;        /* city */
       if (dx > 450 && dz > 450) return false;                                /* port+industry */
@@ -1311,6 +1395,14 @@
       if (dz > 640 && dz < 800 && dx > -480 && dx < 240) return false;       /* beach resort */
       if (Math.abs(dz - 268) < 14 && dx > -680 && dx < 680) return false;    /* rail corridor */
       if (Math.abs(dx - 150) < 26 && dz > -320 && dz < 60) return false;     /* lake+river */
+      var clearBoxes = [[300, -30, 135, 82], [60, 205, 135, 78], [-650, 250, 130, 82],
+        [-430, 40, 125, 78], [-420, 610, 130, 72], [700, 20, 140, 82],
+        [790, -90, 300, 70], [-60, 196, 175, 48], [-650, 330, 165, 44],
+        [-430, 115, 155, 42], [-420, 545, 165, 44]];
+      for (var bi2 = 0; bi2 < clearBoxes.length; bi2++) {
+        var cb = clearBoxes[bi2];
+        if (Math.abs(dx - cb[0]) < cb[2] && Math.abs(dz - cb[1]) < cb[3]) return false;
+      }
       for (var ci = 0; ci < SETTLEMENT_CLEAR.length; ci++) {
         var c = SETTLEMENT_CLEAR[ci];
         var dx = x - c[0], dz = z - c[1];
@@ -1319,13 +1411,16 @@
       return true;
     }
     function scatter(count, accept) {
+      /* sample in DESIGN space: height is exact there and mapPoint is
+         cheap, avoiding thousands of Newton inverse evaluations */
       var pts = [];
       var guard = 0;
-      while (pts.length < count && guard++ < count * 40) {
-        var x = (r() - 0.5) * 7800, z = (r() - 0.5) * 7800;
-        var h = heightAt(x, z);
-        if (!accept(x, z, h)) continue;
-        pts.push([x, h, z]);
+      while (pts.length < count && guard++ < count * 60) {
+        var dx = (r() - 0.5) * 2600, dz = (r() - 0.5) * 2400 + 80;
+        var h = designHeight(dx, dz);
+        var mp = mapPoint(dx, dz);
+        if (!accept(mp[0], mp[1], h, [dx, dz])) continue;
+        pts.push([mp[0], h, mp[1]]);
       }
       return pts;
     }
@@ -1333,42 +1428,48 @@
     var species = [
       { /* tall layered pine — the high slopes */
         trunk: pineTrunkGeo(30), canopy: pineCanopyGeo(6, 8.6, 13, 33, 101),
-        mat: SD.mat.pineFoliage, n: 1050, hMin: 15, hMax: 188, maxSlope: 0.95,
+        mat: SD.mat.pineFoliage, n: 1320, hMin: 15, hMax: 188, maxSlope: 0.95,
         hue: [0.325, 0.365], sat: [0.30, 0.46], lit: [0.24, 0.37], sMin: 0.72, sMax: 1.42
       },
       { /* umbrella pine — mid slopes, wider flat layers */
         trunk: pineTrunkGeo(24), canopy: pineCanopyGeo(4, 10.6, 15, 26, 202),
-        mat: SD.mat.pineFoliage, n: 680, hMin: 9, hMax: 152, maxSlope: 0.85,
+        mat: SD.mat.pineFoliage, n: 860, hMin: 9, hMax: 152, maxSlope: 0.85,
         hue: [0.315, 0.355], sat: [0.32, 0.48], lit: [0.26, 0.39], sMin: 0.7, sMax: 1.3
       },
       { /* broadleaf — valleys and village fringe */
         trunk: broadTrunkGeo(13, 10.5), canopy: broadCanopyGeo(false, 303),
-        mat: SD.mat.broadFoliage, n: 820, hMin: 4.5, hMax: 118, maxSlope: 0.7,
+        mat: SD.mat.broadFoliage, n: 1040, hMin: 4.5, hMax: 118, maxSlope: 0.7,
         hue: [0.255, 0.315], sat: [0.34, 0.52], lit: [0.28, 0.42], sMin: 0.68, sMax: 1.34
       },
       { /* flat-top acacia — low warm ground */
         trunk: broadTrunkGeo(15, 12.5), canopy: broadCanopyGeo(true, 404),
-        mat: SD.mat.broadFoliage, n: 460, hMin: 4.5, hMax: 78, maxSlope: 0.6,
+        mat: SD.mat.broadFoliage, n: 580, hMin: 4.5, hMax: 78, maxSlope: 0.6,
         hue: [0.235, 0.29], sat: [0.36, 0.54], lit: [0.30, 0.44], sMin: 0.66, sMax: 1.22
       },
       { /* beach palm — the shoreline band */
         trunk: palm.geo, canopy: palmFrondGeo(palm.crownX, palm.crownY),
-        mat: SD.mat.palmFrond, n: 420, hMin: 2.1, hMax: 16, maxSlope: 0.38,
+        mat: SD.mat.palmFrond, n: 520, hMin: 2.1, hMax: 16, maxSlope: 0.38,
         hue: [0.29, 0.34], sat: [0.36, 0.52], lit: [0.30, 0.44], sMin: 0.72, sMax: 1.28
       }
     ];
     species.forEach(function (sp, si) {
-      var pts = scatter(sp.n, function (x, z, h) {
-        if (h < sp.hMin || h > sp.hMax || !clearOfTown(x, z)) return false;
-        if (slopeAt(x, z) > sp.maxSlope) return false;
+      var pts = scatter(sp.n, function (x, z, h, design) {
+        if (h < sp.hMin || h > sp.hMax || !clearOfTown(x, z, design)) return false;
+        if (slopeAt(x, z, design) > sp.maxSlope) return false;
         /* groves: dense inside noise patches, sparse strays outside */
         var grove = fbm(x * 0.0021 + si * 13.7, z * 0.0021 - si * 7.1, 3);
         var edge = fbm(x * 0.011 + si * 3, z * 0.011, 2);
         return grove > 0.46 ? edge > 0.30 : r() < 0.10;
       });
-      var trunks = new THREE.InstancedMesh(sp.trunk, SD.mat.bark, pts.length);
-      var canopy = new THREE.InstancedMesh(sp.canopy, sp.mat, pts.length);
-      pts.forEach(function (p, i) {
+      /* LOD: split each species into quadrants so far forest can drop
+         shadows/detail while near forest stays full. */
+      var quads = [[], [], [], []];
+      pts.forEach(function (q) { quads[(q[0] >= 0 ? 1 : 0) + (q[2] >= 0 ? 2 : 0)].push(q); });
+      quads.forEach(function (qpts) {
+      if (!qpts.length) return;
+      var trunks = new THREE.InstancedMesh(sp.trunk, SD.mat.bark, qpts.length);
+      var canopy = new THREE.InstancedMesh(sp.canopy, sp.mat, qpts.length);
+      qpts.forEach(function (p, i) {
         var s = sp.sMin + r() * (sp.sMax - sp.sMin);
         dummy.position.set(p[0], p[1] - 0.6, p[2]);
         dummy.rotation.set((r() - 0.5) * 0.055, r() * Math.PI * 2, (r() - 0.5) * 0.055);
@@ -1388,8 +1489,11 @@
       trunks.castShadow = true;
       canopy.castShadow = true;
       canopy.receiveShadow = true;
+      registerLOD(trunks, qpts, 12500, 3400);
+      registerLOD(canopy, qpts, 12500, 3400);
       scene.add(trunks);
       scene.add(canopy);
+      });
     });
 
     /* ---- undergrowth: lumpy bushes, fallen logs, rocks, grass ---- */
@@ -1398,8 +1502,8 @@
       { geo: blobGeo(2.0, 606), m: mat4(2.1, 1.4, 0.9, 0, 1.2, 0, 1, 0.7, 1) },
       { geo: blobGeo(1.8, 707), m: mat4(-2.0, 1.3, -0.8, 0, 2.4, 0, 1, 0.7, 1) }
     ]);
-    var bushPts = scatter(980, function (x, z, h) {
-      return h > 3.5 && h < 140 && clearOfTown(x, z);
+    var bushPts = scatter(1180, function (x, z, h) {
+      return h > 3.5 && h < 140 && clearOfTown(x, z, arguments[3]);
     });
     var bushes = new THREE.InstancedMesh(bushGeo, SD.mat.broadFoliage, bushPts.length);
     bushPts.forEach(function (p, i) {
@@ -1414,14 +1518,15 @@
     });
     bushes.castShadow = true;
     bushes.receiveShadow = true;
+    registerLOD(bushes, bushPts, 5200, 2600, 560);
     scene.add(bushes);
 
     var logGeo = mergeParts([
       { geo: new THREE.CylinderGeometry(1.05, 1.3, 13, 8), m: mat4(0, 0, 0, 0, 0, Math.PI / 2) },
       { geo: new THREE.CylinderGeometry(0.32, 0.5, 4.2, 6), m: mat4(2.6, 1.0, 0, 0, 0, -0.8) }
     ]);
-    var logPts = scatter(200, function (x, z, h) {
-      return h > 8 && h < 150 && clearOfTown(x, z) && slopeAt(x, z) < 0.55;
+    var logPts = scatter(240, function (x, z, h) {
+      return h > 8 && h < 150 && clearOfTown(x, z, arguments[3]) && slopeAt(x, z, arguments[3]) < 0.55;
     });
     var logs = new THREE.InstancedMesh(logGeo, SD.mat.bark, logPts.length);
     logPts.forEach(function (p, i) {
@@ -1436,10 +1541,11 @@
     });
     logs.castShadow = true;
     logs.receiveShadow = true;
+    registerLOD(logs, logPts, 4200, 2200, 480);
     scene.add(logs);
 
     var rockGeo = jitterRadial(new THREE.IcosahedronGeometry(2.8, 1), 0.24, 808);
-    var rockPts = scatter(600, function (x, z, h) { return h > 0.5; });
+    var rockPts = scatter(720, function (x, z, h) { return h > 0.5; });
     var rocks = new THREE.InstancedMesh(rockGeo, SD.mat.stone, rockPts.length);
     rockPts.forEach(function (p, i) {
       var s = 0.5 + r() * 1.9;
@@ -1453,13 +1559,14 @@
     });
     rocks.castShadow = true;
     rocks.receiveShadow = true;
+    registerLOD(rocks, rockPts, 9000, 3000, 900);
     scene.add(rocks);
 
     var grassMat = new THREE.MeshStandardMaterial({
       map: SD.tex.grass, alphaTest: 0.32, side: THREE.DoubleSide, roughness: 1
     });
-    var grassPts = scatter(2600, function (x, z, h) {
-      return h > 3.5 && h < 95 && Math.abs(z - RUNWAY.z) > 36 && clearOfTown(x, z);
+    var grassPts = scatter(3000, function (x, z, h) {
+      return h > 3.5 && h < 95 && Math.abs(z - RUNWAY.z) > 36 && clearOfTown(x, z, arguments[3]);
     });
     var grass = new THREE.InstancedMesh(new THREE.PlaneGeometry(5.5, 4.2), grassMat, grassPts.length * 2);
     grassPts.forEach(function (p, i) {
@@ -1474,6 +1581,7 @@
         grass.setColorAt(i * 2 + k, col);
       }
     });
+    registerLOD(grass, grassPts, 3600, 0, 420);
     scene.add(grass);
   }
 
@@ -1486,7 +1594,7 @@
     });
     for (var i = 0; i < 26; i++) {
       var sp = new THREE.Sprite(cloudMat);
-      var ang = r() * 6.3, rad = 2000 + r() * 6200;
+      var ang = r() * 6.3, rad = 2600 + r() * 9000;
       sp.position.set(Math.cos(ang) * rad, 520 + r() * 320, Math.sin(ang) * rad);
       var w = 620 + r() * 900;
       sp.scale.set(w, w * 0.36, 1);
@@ -1502,7 +1610,7 @@
       var mist = new THREE.Mesh(new THREE.PlaneGeometry(620 + r() * 420, 260 + r() * 180), mistMat);
       mist.rotation.x = -Math.PI / 2;
       mist.rotation.z = r() * 3;
-      var mx = (r() - 0.5) * 3400, mz = -720 + (r() - 0.5) * 2350;
+      var mx = (r() - 0.5) * 5200, mz = -1100 + (r() - 0.5) * 3600;
       mist.position.set(mx, Math.max(heightAt(mx, mz), 14) + 26 + r() * 34, mz);
       mist.renderOrder = 3;
       scene.add(mist);
@@ -1513,7 +1621,7 @@
     });
     for (var pf = 0; pf < 22; pf++) {
       var puff = new THREE.Sprite(puffMat);
-      var px2 = (r() - 0.5) * 3600, pz2 = -580 + (r() - 0.5) * 2460;
+      var px2 = (r() - 0.5) * 5400, pz2 = -900 + (r() - 0.5) * 3700;
       var ph = heightAt(px2, pz2);
       if (ph < 12) continue;
       puff.position.set(px2, ph + 30 + r() * 26, pz2);
@@ -1607,21 +1715,25 @@
 
   SD.buildWorld = function (scene, sunset) {
     sceneRef = scene;
-    buildSky(scene, sunset);
-    buildTerrain(scene);
-    var sea = buildSea(scene);
-    var village = buildVillage(scene, sunset);
-    var lighthouse = buildLighthouse(scene, sunset);
-    var runway = buildRunway(scene, sunset);
-    var landmarks = SD.buildLandmarks ? SD.buildLandmarks(scene, sunset) : null;
-    buildVegetation(scene);
-    var atmo = buildAtmosphere(scene, village.smokeSources);
-    var rings = buildRings(scene);
+    var perf = SD.perf = {};
+    function stage(name, fn) {
+      var t0 = performance.now(); var out = fn(); perf[name] = Math.round(performance.now() - t0); return out;
+    }
+    stage('sky', function () { buildSky(scene, sunset); });
+    stage('terrain', function () { buildTerrain(scene); });
+    var sea = stage('sea', function () { return buildSea(scene); });
+    var village = stage('village', function () { return buildVillage(scene, sunset); });
+    var lighthouse = stage('lighthouse', function () { return buildLighthouse(scene, sunset); });
+    var runway = stage('runway', function () { return buildRunway(scene, sunset); });
+    var landmarks = stage('landmarks', function () { return SD.buildLandmarks ? SD.buildLandmarks(scene, sunset) : null; });
+    stage('vegetation', function () { buildVegetation(scene); });
+    var atmo = stage('atmosphere', function () { return buildAtmosphere(scene, village.smokeSources); });
+    var rings = stage('rings', function () { return buildRings(scene); });
 
     var world = {
       rings: rings,
       lighthouse: lighthouse,
-      update: function (t, dt, wind) {
+      update: function (t, dt, wind, planePos) {
         sea.sea.material.normalMap.offset.set(t * 0.008, t * 0.005);
         sea.foams.forEach(function (f, i) {
           f.material.opacity = 0.62 + Math.sin(t * 0.9 + i * 2.1) * 0.22;
@@ -1637,7 +1749,7 @@
         });
         atmo.clouds.forEach(function (cl) {
           cl.position.x += cl.userData.drift * dt;
-          if (cl.position.x > 9200) cl.position.x = -9200;
+          if (cl.position.x > 13500) cl.position.x = -13500;
         });
         atmo.smokes.forEach(function (s) {
           var ph = (t * 0.055 + s.userData.phase) % 1;
@@ -1652,7 +1764,7 @@
         atmo.birds.forEach(function (bird) {
           var u = bird.userData;
           var a = t * u.speed + u.phase;
-          bird.position.set(Math.cos(a) * u.rad - 190, u.h + Math.sin(t * 0.6 + u.phase) * 9, Math.sin(a) * u.rad + 1960);
+          var hb = mapPoint(-40, 724); bird.position.set(Math.cos(a) * u.rad + hb[0], u.h + Math.sin(t * 0.6 + u.phase) * 9, Math.sin(a) * u.rad + hb[1]);
           bird.rotation.y = -a;
           bird.children.forEach(function (wing) {
             wing.rotation.y = wing.userData.side * Math.sin(t * 7 + u.phase) * 0.55;
@@ -1661,7 +1773,15 @@
         rings.forEach(function (ring, i) {
           ring.rotation.z = Math.sin(t * 0.7 + i) * 0.02;
         });
-        if (landmarks) landmarks.update(t, dt);
+        if (planePos && SD.LOD_ITEMS) {
+          SD.LOD_ITEMS.forEach(function (m) {
+            var L = m.userData.lod;
+            var d = Math.hypot(planePos.x - L.x, planePos.z - L.z);
+            m.visible = d < L.maxDist && planePos.y < L.maxAlt;
+            if (L.shadowDist) m.castShadow = d < L.shadowDist;
+          });
+        }
+        if (landmarks) landmarks.update(t, dt, planePos);
       },
       setRingState: function (index, state) {
         rings.forEach(function (ring, i) {

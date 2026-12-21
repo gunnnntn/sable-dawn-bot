@@ -12,10 +12,10 @@
   SD.WORLD_CONFIG = {
     townHouses: 54, townSpacing: 36, hamletHouses: 26, loneFarms: 8,
     houseScale: [0.86, 1.18], cityTowers: 6, towerHeight: [70, 128],
-    forestTrees: 3430, mapAreaScale: 10, mapLinearScale: 3.162, roadWidthTown: 24, roadWidthArterial: 26, roadWidthDirt: 11,
-    zones: 'city|housing|port+industry east bay|airport plain|coastal village|mountain village|farm|forest|mountain|water',
+    forestTrees: 4320, mapAreaScale: 20, mapLinearScale: 4.472, roadWidthTown: 24, roadWidthArterial: 26, roadWidthDirt: 11,
+    zones: 'city|housing|port+industry east bay|airport plain|Eastfield Regional|village strips|Lakeview|Kestrel Vale|Westmere|Northwatch|Southgarden|Eastfield|coastal village|mountain village|farm|forest|mountain|water',
     riverWidth: [10, 26], lakeRadius: 118, volcanoHeight: 205,
-    islets: 3, movingCars: 8, movingShips: 2, trains: 2,
+    islets: 3, movingCars: 20, movingShips: 2, trains: 7,
     solarPanels: 180, windTurbines: 7
   };
 
@@ -87,7 +87,7 @@
       if (!colMap.has(mat)) colMap.set(mat, []);
       colMap.get(mat).push({ geo: geo, m: mat4(x, y, z, rx, ry, rz, sx, sy, sz) });
       var lmp = (!SD._rawCoords && Math.hypot(x, z) > 95) ? SD.mapPoint(x, z) : [x, z];
-      SD.PLACEMENTS.push({ src: 'landmarks', mat: mat, x: lmp[0], y: y, z: lmp[1] });
+      SD.PLACEMENTS.push({ src: 'landmarks', mat: mat, x: lmp[0], y: y, z: lmp[1], dx: SD._rawCoords ? undefined : x, dz: SD._rawCoords ? undefined : z });
     }
     function box(mat, w, h, d, x, y, z, ry) {
       A(mat, new THREE.BoxGeometry(w, h, d), x, y, z, 0, ry || 0, 0);
@@ -1314,10 +1314,9 @@
       [[-330, 512], [-372, 512]].forEach(function (p) {
         parkedPlane(p[0], p[1], Math.PI / 2, 0.52, M.concrete);
       });
-      /* regional dirt strip in the north valley + emergency strip */
-      box(SD.mat.dirt, 240, 0.7, 26, -60, H(-60, 196) + 1.2, 196, 0.24);
-      box(M.white, 30, 0.9, 3, -60, H(-60, 196) + 1.8, 196, 0.24);
-      box(SD.mat.dirt, 200, 0.7, 22, 790, H(790, -90) + 2.2, -90, -0.3);
+      /* v8 airfields (below) replace the old dirt strips here: the old
+         pair sat at the opposite rotation sign and crossed the new
+         runways, so they are intentionally not built any more */
     })();
     /* AI traffic: one plane flying the circuit, one taxiing, one departing */
     function aiPlane(s) {
@@ -1353,6 +1352,266 @@
     movers.planes.push({ obj: aiPlane(0.8), kind: 'depart', phase: 0.45 });
     movers.planes.push({ obj: aiPlane(0.7), kind: 'taxi', phase: 0.2 });
 
+    /* ================= v8 NEW TOWNS, AIRFIELDS, DETAILS =================
+       Six new settlements on flattened benches, a second regional
+       airport, four village strips, a northern rail line, an east
+       river with bridges, fields/gardens and town landmarks. All in
+       design coords, deformed once; benches keep everything on land. */
+    movers.routes = [];
+    function townLabel(text, x, z, y) {
+      var c = document.createElement('canvas'); c.width = 512; c.height = 96;
+      var g = c.getContext('2d');
+      g.fillStyle = 'rgba(6,24,42,0.72)'; g.fillRect(56, 18, 400, 58);
+      g.strokeStyle = 'rgba(255,214,150,0.8)'; g.lineWidth = 3; g.strokeRect(56, 18, 400, 58);
+      g.fillStyle = '#ffe2a0'; g.font = '700 34px system-ui'; g.textAlign = 'center';
+      g.fillText(text.toUpperCase(), 256, 58);
+      var tex = new THREE.CanvasTexture(c);
+      if (THREE.SRGBColorSpace) tex.colorSpace = THREE.SRGBColorSpace;
+      var sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false }));
+      var mp = SD.mapPoint(x, z);
+      sp.position.set(mp[0], y, mp[1]);
+      sp.scale.set(132, 25, 1);
+      sp.userData.lodLabel = true;
+      group.add(sp);
+      movers.routes.push({ obj: sp, kind: 'label' });
+      return sp;
+    }
+    function buildAirfield(a) {
+      /* Build in WORLD coords along the deformed runway axis: placing
+         each marking in design coords and deforming it separately
+         bent the centreline/thresholds off the runway box axis. */
+      var x = a.x, z = a.z, y = a.h, ry = -a.worldHeading;
+      var cos = a.axisX, sin = a.axisZ;
+      function L(dx, dz) { return [x + dx * cos - dz * sin, z + dx * sin + dz * cos]; }
+      SD._rawCoords = true;
+      box(SD.mat.asphalt, a.len, 1.1, a.wid, x, y + 0.55, z, ry);
+      box(M.concrete, a.len * 0.34, 0.9, a.wid * 1.9, L(0, a.wid * 1.25)[0], y + 0.45, L(0, a.wid * 1.25)[1], ry); /* apron */
+      box(SD.mat.asphalt, a.len * 0.72, 0.8, 13, L(0, a.wid * 0.82)[0], y + 0.4, L(0, a.wid * 0.82)[1], ry); /* taxiway */
+      [-1, 1].forEach(function (e) {
+        for (var ti = -2; ti <= 2; ti++) {
+          var tp = L(e * (a.len / 2 - 22), ti * a.wid * 0.16);
+          box(M.white, 30, 0.5, 3.2, tp[0], y + 1.25, tp[1], ry); /* threshold bars */
+        }
+        var np = L(e * (a.len / 2 - 58), 0);
+        box(M.white, 22, 0.5, 9, np[0], y + 1.25, np[1], ry); /* runway number block */
+      });
+      for (var di = -5; di <= 5; di++) {
+        var dp2 = L(di * a.len / 12, 0);
+        box(M.dash, 24, 0.45, 2.2, dp2[0], y + 1.22, dp2[1], ry); /* centreline */
+      }
+      for (var li2 = -6; li2 <= 6; li2++) {
+        [-1, 1].forEach(function (side) {
+          var ep = L(li2 * a.len / 13, side * (a.wid / 2 + 3));
+          A(SD.mat.glassLit, new THREE.SphereGeometry(0.9, 7, 6), ep[0], y + 1.6, ep[1]);
+        });
+      }
+      /* terminal / hangar / tower sized by kind */
+      var tp2 = L(-a.len * 0.18, a.wid * 1.75);
+      box(M.white, a.kind === 'airport' ? 86 : 38, a.kind === 'airport' ? 17 : 10,
+        a.kind === 'airport' ? 28 : 18, tp2[0], y + (a.kind === 'airport' ? 8.5 : 5), tp2[1], ry);
+      var gp = L(-a.len * 0.18, a.wid * 1.75 - (a.kind === 'airport' ? 14.4 : 9.4));
+      box(M.glassTower, a.kind === 'airport' ? 72 : 28, 6, 1, gp[0], y + 7, gp[1], ry);
+      var hp = L(a.len * 0.22, a.wid * 1.7);
+      box(SD.mat.plaster[8], 44, 13, 30, hp[0], y + 6.5, hp[1], ry);
+      A(SD.mat.roofs[1], new THREE.BoxGeometry(48, 1.1, 34), hp[0], y + 13.6, hp[1], 0.08, ry, 0);
+      if (a.kind === 'airport') {
+        var cp = L(a.len * 0.38, a.wid * 1.65);
+        A(M.concrete, new THREE.CylinderGeometry(3, 4.6, 38, 10), cp[0], y + 19, cp[1]);
+        A(SD.mat.glassDark, new THREE.CylinderGeometry(7.6, 6.2, 6.4, 10), cp[0], y + 41, cp[1]);
+        A(M.concrete, new THREE.CylinderGeometry(8.6, 8.6, 1.4, 10), cp[0], y + 44.8, cp[1]);
+      }
+      /* parked light aircraft on apron */
+      [-0.08, 0.1].forEach(function (fx, i) {
+        var pp = L(a.len * fx, a.wid * 1.28);
+        box(M.white, 24, 3.4, 4.6, pp[0], y + 3.4, pp[1], ry + (i ? 0.5 : -0.4));
+        box(i ? M.teal : M.red, 6, 0.7, 25, pp[0], y + 5.2, pp[1], ry + (i ? 0.5 : -0.4));
+        box(M.teal, 5, 6, 0.8, pp[0] - 11, y + 6, pp[1], ry);
+      });
+      SD._rawCoords = false;
+      townLabel(a.name + ' ' + a.code, a.dx, a.dz - a.wid * 2.1, y + 92);
+    }
+    SD.AIRFIELDS.slice(1).forEach(buildAirfield);
+    townLabel('Sable Intl SBL', 0, 470, 104);
+
+    function buildTown(t, opts) {
+      var x = t.x, z = t.z, y = H(x, z);
+      box(M.concrete, 190, 0.7, 118, x, y + 0.35, z); /* town ground */
+      for (var hi = 0; hi < 12; hi++) {
+        var hx = x - 84 + (hi % 6) * 34, hz = z + (hi < 6 ? -34 : 34);
+        if (Math.abs(hx - x) < 20) continue;
+        simpleHouse(hx, hz, hi < 6 ? 0 : Math.PI, 0.86 + (hi % 3) * 0.08,
+          SD.mat.plaster[(hi + opts.seed) % 12], SD.mat.roofs[(hi + opts.seed) % 5], false);
+        box(M.green, 17, 0.5, 9, hx, H(hx, hz) + 0.55, hz + (hi < 6 ? 11 : -11)); /* garden */
+      }
+      /* market */
+      var mx = x - 62, mz = z + 58;
+      box(SD.mat.wood, 42, 1.1, 26, mx, H(mx, mz) + 0.6, mz);
+      A(SD.mat.roofs[3], new THREE.BoxGeometry(48, 0.7, 17), mx, H(mx, mz) + 11.5, mz - 6.5, 0.36, 0, 0);
+      A(SD.mat.roofs[3], new THREE.BoxGeometry(48, 0.7, 17), mx, H(mx, mz) + 11.5, mz + 6.5, -0.36, 0, 0);
+      for (var ti3 = 0; ti3 < 6; ti3++) {
+        A(M.tent[(ti3 + opts.seed) % M.tent.length], new THREE.ConeGeometry(5.8, 4.2, 4),
+          mx - 18 + (ti3 % 3) * 18, H(mx, mz) + 5.8, mz + 24 + ((ti3 / 3) | 0) * 12, 0, Math.PI / 4, 0);
+      }
+      /* school + yard */
+      var sx = x + 62, sz = z - 56;
+      box(SD.mat.plaster[2], 40, 12, 19, sx, H(sx, sz) + 6, sz);
+      A(SD.mat.roofs[0], new THREE.BoxGeometry(44, 1, 23), sx, H(sx, sz) + 12.6, sz, 0.1, 0, 0);
+      box(M.green, 42, 0.5, 24, sx, H(sx, sz) + 0.5, sz + 24);
+      /* clinic / hospital */
+      var hx2 = x + 66, hz2 = z + 56;
+      box(M.white, opts.big ? 48 : 34, opts.big ? 24 : 15, 24, hx2, H(hx2, hz2) + (opts.big ? 12 : 7.5), hz2);
+      box(M.red, 2.6, 9, 0.8, hx2, H(hx2, hz2) + (opts.big ? 19 : 11), hz2 + 12.4);
+      box(M.red, 9, 2.6, 0.8, hx2, H(hx2, hz2) + (opts.big ? 19 : 11), hz2 + 12.4);
+      /* SPBU */
+      var px = x - 66, pz = z - 56;
+      box(M.white, 30, 1.5, 21, px, H(px, pz) + 12, pz);
+      box(M.red, 30, 2.2, 0.9, px, H(px, pz) + 12, pz + 10.8);
+      [[-12, -8], [12, -8], [-12, 8], [12, 8]].forEach(function (p) {
+        A(M.white, new THREE.CylinderGeometry(0.7, 0.8, 12, 8), px + p[0], H(px, pz) + 6, pz + p[1]);
+      });
+      for (var pi4 = 0; pi4 < 3; pi4++) box(M.red, 2.2, 4.2, 1.5, px - 8 + pi4 * 8, H(px, pz) + 2.1, pz);
+      /* place of worship: dome + minaret (generic) */
+      var wx = x, wz = z - 58;
+      box(M.white, 28, 13, 28, wx, H(wx, wz) + 6.5, wz);
+      A(M.teal, new THREE.SphereGeometry(10.5, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2), wx, H(wx, wz) + 13, wz);
+      A(M.white, new THREE.CylinderGeometry(2, 2.8, 36, 9), wx + 19, H(wx, wz) + 18, wz - 9);
+      A(M.teal, new THREE.ConeGeometry(3.2, 7.5, 9), wx + 19, H(wx, wz) + 39.5, wz - 9);
+      /* fields / gardens / orchard around town */
+      for (var fi3 = 0; fi3 < 5; fi3++) {
+        var fx3 = x - 150 + fi3 * 74, fz3 = z + (fi3 % 2 ? 104 : -104);
+        if (H(fx3, fz3) < 3) continue;
+        box([M.rice, SD.mat.crop, M.wheat, M.tea, M.green][(fi3 + opts.seed) % 5],
+          62, 1.1, 42, fx3, H(fx3, fz3) + 0.9, fz3, (fi3 % 3 - 1) * 0.12);
+      }
+      for (var oi = 0; oi < 14; oi++) {
+        var ox2 = x - 120 + (oi % 7) * 40, oz2 = z + (oi < 7 ? -86 : 86);
+        if (H(ox2, oz2) < 3) continue;
+        A(SD.mat.bark, new THREE.CylinderGeometry(0.5, 0.8, 7, 6), ox2, H(ox2, oz2) + 3.5, oz2);
+        A(SD.mat.broadFoliage, new THREE.SphereGeometry(5.8, 8, 6), ox2, H(ox2, oz2) + 10, oz2, 0, r() * 3, 0, 1, 0.82, 1);
+      }
+      townLabel(t.name, x, z, y + 86);
+    }
+    buildTown({ name: 'Lakeview', x: 300, z: -30 }, { seed: 1, big: true });
+    buildTown({ name: 'Kestrel Vale', x: 60, z: 205 }, { seed: 2 });
+    buildTown({ name: 'Westmere', x: -650, z: 250 }, { seed: 3 });
+    buildTown({ name: 'Northwatch', x: -430, z: 40 }, { seed: 4 });
+    buildTown({ name: 'Southgarden', x: -420, z: 610 }, { seed: 5 });
+    buildTown({ name: 'Eastfield', x: 700, z: 20 }, { seed: 6, big: true });
+    townLabel('Sable City', 330, 330, H(330, 330) + 190);
+    townLabel('East Port', 690, 640, 112);
+    townLabel('Beach Resort', -140, 724, 92);
+
+    /* east river: lake -> Lakeview -> Eastfield -> south floodplain */
+    ribbon([[220, -110], [320, -20], [450, 55], [590, 135], [700, 250], [760, 390]], 10, 20, M.river, 0.8);
+    /* north river: ridge -> Northwatch -> Westmere valley */
+    ribbon([[-90, -500], [-210, -330], [-330, -150], [-430, 10], [-560, 150], [-650, 300]], 8, 16, M.river, 0.8);
+    /* bridges where highways cross the new rivers (continuous decks) */
+    [[450, 55, 0.5], [590, 135, 0.7], [-430, 10, 0.4], [-560, 150, 0.6]].forEach(function (b) {
+      var by = H(b[0], b[1]) + 7;
+      box(SD.mat.asphalt, 76, 2, 15, b[0], by, b[1], b[2]);
+      box(M.white, 76, 1.4, 0.8, b[0], by + 1.8, b[1] - 7, b[2]);
+      box(M.white, 76, 1.4, 0.8, b[0], by + 1.8, b[1] + 7, b[2]);
+      [[-26, 0], [0, 0], [26, 0]].forEach(function (p) {
+        A(M.concrete, new THREE.CylinderGeometry(2.2, 3, 15, 8),
+          b[0] + p[0] * Math.cos(b[2]), by - 8, b[1] - p[0] * Math.sin(b[2]));
+      });
+    });
+    /* northern rail line linking the new towns (inland) */
+    var northCurve = buildTrack(railCurve([
+      [-650, 292], [-560, 190], [-430, 82], [-306, 104], [-120, 150],
+      [60, 238], [300, 34], [500, 42], [700, 62], [790, -28]
+    ]), false);
+    station(60, 252, 0, false);
+    station(300, 48, 0, false);
+    station(700, 76, 0, true);
+    [-520, -180, 180, 560].forEach(function (sx2) { signal(sx2, sx2 < 0 ? 120 : 58); });
+    levelCrossing(60, 240, 0);
+    levelCrossing(700, 64, 0);
+    movers.trains.push({ obj: makeTrain(4, liveries.orange, [liveries.teal, M.white, liveries.blue]),
+      curve: northCurve, off: 0, speed: 0.0046, phase: 0.22, dir: 1 });
+    movers.trains.push({ obj: makeTrain(5, liveries.teal, [M.darkRock], true),
+      curve: northCurve, off: 0, speed: 0.0036, phase: 0.74, dir: -1 });
+    /* town landmarks: radio tower, geothermal plant, quarry, stadium */
+    (function () {
+      var x = 382, z = -92, y = H(x, z);
+      A(SD.mat.metal, new THREE.CylinderGeometry(0.9, 3.8, 88, 6), x, y + 44, z);
+      box(SD.mat.metal, 16, 1.1, 1.1, x, y + 68, z);
+      box(SD.mat.metal, 11, 1.1, 1.1, x, y + 80, z, Math.PI / 2);
+      var lamp2 = new THREE.Mesh(new THREE.SphereGeometry(1.7, 8, 6),
+        new THREE.MeshStandardMaterial({ color: 0x330000, emissive: 0xff2222, emissiveIntensity: 2.8 }));
+      var lmp4 = SD.mapPoint(x, z);
+      lamp2.position.set(lmp4[0], SD.heightAt(lmp4[0], lmp4[1]) + 89.5, lmp4[1]);
+      group.add(lamp2);
+      movers.blinkers.push(lamp2);
+      /* geothermal plant near Northwatch */
+      var gx = -512, gz = -28, gy = H(gx, gz);
+      box(M.white, 58, 20, 34, gx, gy + 10, gz);
+      A(M.teal, new THREE.BoxGeometry(62, 2.4, 38), gx, gy + 21, gz, 0.08, 0, 0);
+      [-18, 0, 18].forEach(function (off) {
+        A(M.concrete, new THREE.CylinderGeometry(5, 7, 30, 12), gx + off, gy + 15, gz - 30);
+      });
+      /* quarry terraces near Westmere */
+      var qx = -742, qz = 168;
+      for (var qi = 0; qi < 4; qi++) {
+        A(qi % 2 ? M.darkRock : SD.mat.stone,
+          new THREE.CylinderGeometry(62 - qi * 12, 68 - qi * 12, 6, 22),
+          qx, H(qx, qz) + 3 + qi * 5.6, qz);
+      }
+      box(M.tent[2], 14, 6.5, 8, qx + 22, H(qx, qz) + 27, qz + 14, 0.5);
+      /* Eastfield stadium */
+      var ex = 612, ez = -58, ey = H(ex, ez);
+      A(M.concrete, new THREE.TorusGeometry(40, 8, 8, 34), ex, ey + 8, ez, Math.PI / 2, 0, 0, 1.3, 1, 0.6);
+      A(M.green, new THREE.CircleGeometry(38, 30), ex, ey + 2, ez, -Math.PI / 2, 0, 0, 1.3, 1, 1);
+      [[-50, -26], [50, -26], [-50, 26], [50, 26]].forEach(function (p) {
+        A(SD.mat.metal, new THREE.CylinderGeometry(0.6, 0.9, 34, 6), ex + p[0], ey + 17, ez + p[1]);
+        box(SD.mat.glassLit, 8.5, 3.8, 1, ex + p[0], ey + 35, ez + p[1], Math.atan2(-p[0], -p[1]));
+      });
+      /* plantation grids: palm + tea near Eastfield/Southgarden */
+      for (var ppi2 = 0; ppi2 < 7; ppi2++) {
+        for (var ppj = 0; ppj < 5; ppj++) {
+          var ppx = 560 + ppi2 * 30, ppz = 300 + ppj * 30;
+          if (H(ppx, ppz) > 3 && H(ppx, ppz) < 60) palmTree(ppx, ppz, 0.9);
+          var ttx2 = -520 + ppi2 * 26, ttz2 = 660 + ppj * 22;
+          if (H(ttx2, ttz2) > 3) box(M.tea, 22, 1.6, 15, ttx2, H(ttx2, ttz2) + 1.1, ttz2, 0.1);
+        }
+      }
+    })();
+    /* intercity cars on the new highways (route-following, connected) */
+    function routeCurve(pts) {
+      return new THREE.CatmullRomCurve3(pts.map(function (p) {
+        var mp = SD.mapPoint(p[0], p[1]);
+        return new THREE.Vector3(mp[0], SD.heightAt(mp[0], mp[1]) + 1.1, mp[1]);
+      }), false, 'catmullrom', 0.08);
+    }
+    [[[-40, 396], [0, 300], [60, 205], [180, 90], [300, -30], [470, -10], [700, 20]],
+     [[-40, 430], [-260, 360], [-650, 250], [-560, 150], [-430, 40]],
+     [[330, 330], [150, 310], [60, 205], [-120, 180], [-306, 128]],
+     [[-420, 610], [-300, 660], [-140, 684], [120, 660], [430, 640], [690, 640]]
+    ].forEach(function (pts, ri2) {
+      var curve = routeCurve(pts);
+      for (var ci3 = 0; ci3 < 3; ci3++) {
+        var veh = makeVehicle(ci3 === 2, M.container[(ri2 + ci3) % M.container.length]);
+        movers.routes.push({ obj: veh, kind: 'car', curve: curve,
+          phase: (ci3 * 0.31 + ri2 * 0.13) % 1, dir: ci3 % 2 ? -1 : 1,
+          speed: 0.0038 + ci3 * 0.0007 });
+      }
+    });
+    /* ships on real routes: port <-> SE islet, beach <-> islet */
+    movers.ships[0].route = routeCurve([[690, 820], [820, 800], [980, 700], [1080, 650]]);
+    movers.ships[0].phase = 0.1; movers.ships[0].dir = 1; movers.ships[0].speed = 0.0022;
+    movers.ships[1].route = routeCurve([[-140, 810], [180, 850], [560, 830], [900, 760], [1080, 660]]);
+    movers.ships[1].phase = 0.55; movers.ships[1].dir = -1; movers.ships[1].speed = 0.0016;
+    /* AI planes fly airfield-to-airfield routes with takeoff/landing */
+    movers.planes.forEach(function (p, i) {
+      p.kind = 'route';
+      p.from = SD.AIRFIELDS[i % SD.AIRFIELDS.length];
+      p.to = SD.AIRFIELDS[(i + 2) % SD.AIRFIELDS.length];
+      p.phase = i * 0.33;
+      p.speed = 0.0085 + i * 0.0012;
+    });
+    movers.planes.push({ obj: aiPlane(0.62), kind: 'route',
+      from: SD.AIRFIELDS[1], to: SD.AIRFIELDS[0], phase: 0.72, speed: 0.0078 });
+
     /* build all merged parts */
     colMap.forEach(function (parts, mat) {
       var mesh = new THREE.Mesh(SD.mergeParts(parts), mat);
@@ -1364,7 +1623,7 @@
 
     return {
       group: group,
-      update: function (t, dt) {
+      update: function (t, dt, planePos) {
         movers.cars.forEach(function (c) {
           c.obj.position.x += c.dir * c.speed * dt;
           if (c.obj.position.x > c.max) { c.obj.position.x = c.max; c.dir = -1; }
@@ -1373,11 +1632,35 @@
           c.obj.position.z = c.dir > 0 ? c.laneA : c.laneB;
         });
         movers.ships.forEach(function (s) {
+          if (s.route) {
+            s.phase += s.dir * s.speed * dt;
+            if (s.phase > 0.98) { s.phase = 0.98; s.dir = -1; }
+            if (s.phase < 0.02) { s.phase = 0.02; s.dir = 1; }
+            var sp2 = s.route.getPointAt(s.phase), stan = s.route.getTangentAt(s.phase);
+            s.obj.position.set(sp2.x, 2.2 + Math.sin(t * 0.7 + s.phase * 9) * 0.35, sp2.z);
+            s.obj.rotation.y = -Math.atan2(stan.z, stan.x) + (s.dir < 0 ? Math.PI : 0);
+            s.obj.visible = !planePos || Math.hypot(planePos.x - sp2.x, planePos.z - sp2.z) < 7000;
+            return;
+          }
           var a = t * s.speed + s.phase;
           s.obj.position.x = s.cx + Math.cos(a) * s.rad;
           s.obj.position.z = s.cz + Math.sin(a) * s.rad * 0.42;
           s.obj.position.y = 2.2 + Math.sin(t * 0.7 + s.phase) * 0.35;
           s.obj.rotation.y = -a + (s.speed > 0 ? 0 : Math.PI);
+        });
+        (movers.routes || []).forEach(function (rt) {
+          if (rt.kind === 'label') {
+            rt.obj.visible = !planePos || Math.hypot(planePos.x - rt.obj.position.x,
+              planePos.z - rt.obj.position.z) < 2600;
+            return;
+          }
+          rt.phase += rt.dir * rt.speed * dt;
+          if (rt.phase > 0.99) { rt.phase = 0.99; rt.dir = -1; }
+          if (rt.phase < 0.01) { rt.phase = 0.01; rt.dir = 1; }
+          var rp = rt.curve.getPointAt(rt.phase), rtan = rt.curve.getTangentAt(rt.phase);
+          rt.obj.position.copy(rp);
+          rt.obj.rotation.y = -Math.atan2(rtan.z, rtan.x) + (rt.dir < 0 ? Math.PI : 0);
+          rt.obj.visible = !planePos || Math.hypot(planePos.x - rp.x, planePos.z - rp.z) < 5200;
         });
         movers.trains.forEach(function (tr) {
           tr.phase += tr.dir * tr.speed * dt;
@@ -1405,23 +1688,28 @@
           s.material.opacity = 0.42 * (1 - ph * 0.75);
         });
         movers.planes.forEach(function (p) {
-          if (p.kind === 'circuit') {
-            var a = t * 0.055 + p.phase;
-            p.obj.position.set(Math.cos(a) * 1960, 300 + Math.sin(t * 0.3) * 16, Math.sin(a) * 1640 + 190);
-            p.obj.rotation.y = -a - Math.PI / 2 + Math.PI;
-            p.obj.rotation.z = 0.22;
-          } else if (p.kind === 'depart') {
-            var cyc = (t * 0.028 + p.phase) % 1;
-            var dx = -580 + cyc * 2570;
-            var dy = SD.RUNWAY.h + 7 + Math.max(0, cyc - 0.34) * 330;
-            p.obj.position.set(dx, dy, SD.RUNWAY.z - 6);
-            p.obj.rotation.y = -Math.PI / 2 + Math.PI;
-            p.obj.rotation.z = cyc > 0.34 ? -0.16 : 0;
-          } else {
-            var tx = 120 + Math.sin(t * 0.09 + p.phase * 6) * 130;
-            p.obj.position.set(tx, SD.RUNWAY.h + 4.6, SD.RUNWAY.z - 42); /* on the taxiway */
-            p.obj.rotation.y = Math.cos(t * 0.09 + p.phase * 6) > 0 ? -Math.PI / 2 + Math.PI : Math.PI / 2 + Math.PI;
-          }
+          if (p.kind !== 'route') return;
+          p.phase = (p.phase + p.speed * dt) % 1;
+          var cyc = p.phase;
+          var a = p.from, b = p.to;
+          if (cyc > 0.5) { a = p.to; b = p.from; cyc = (cyc - 0.5) * 2; } else cyc *= 2;
+          var ease = cyc * cyc * (3 - 2 * cyc);
+          var x = a.x + (b.x - a.x) * ease, z = a.z + (b.z - a.z) * ease;
+          var cruise = Math.max(a.h, b.h) + 260;
+          var y;
+          if (cyc < 0.16) y = a.h + 6 + (cruise - a.h) * (cyc / 0.16) * (cyc / 0.16);
+          else if (cyc > 0.84) y = b.h + 6 + (cruise - b.h) * Math.pow((1 - cyc) / 0.16, 2);
+          else y = cruise + Math.sin(t * 0.4 + p.phase * 9) * 10;
+          p.obj.position.set(x, y, z);
+          /* YXZ: yaw first, then pitch about the wing axis and bank
+             about the fuselage. Default XYZ turned the bank into a
+             nose-up/nose-down pitch on north/south legs, so traffic
+             looked vertical. Nose is +x in aiPlane local space. */
+          p.obj.rotation.order = 'YXZ';
+          p.obj.rotation.y = Math.atan2(-(b.x - a.x), -(b.z - a.z)) + Math.PI / 2;
+          p.obj.rotation.z = cyc < 0.16 ? 0.16 : cyc > 0.84 ? -0.13 : Math.sin(t * 0.5) * 0.02;
+          p.obj.rotation.x = Math.sin(t * 0.5 + p.phase * 7) * 0.05;
+          p.obj.visible = !planePos || Math.hypot(planePos.x - x, planePos.z - z) < 8000;
         });
       }
     };
@@ -1431,7 +1719,7 @@
   SD.buildWeather = function (scene, sun, hemi, renderer) {
     var times = ['dawn', 'day', 'sunset', 'night'];
     var weathers = ['clear', 'cloudy', 'fog', 'rain', 'storm', 'snow'];
-    var state = { time: 'sunset', weather: 'clear', wind: new THREE.Vector3(2, 0, 3), gust: 0 };
+    var state = { time: 'sunset', weather: 'clear', wind: new THREE.Vector3(2, 0, 3), gust: 0, zone: 'VALLEY', zoneGust: 0, baseFogNear: 1800, baseFogFar: 15200 };
     var rainGeo = new THREE.BufferGeometry();
     var N = 1600, pos = new Float32Array(N * 3);
     for (var i = 0; i < N; i++) {
@@ -1448,10 +1736,10 @@
     var flash = new THREE.PointLight(0xcfe0ff, 0, 4000);
     scene.add(flash);
     var presets = {
-      dawn: { sun: 0xffb066, sunI: 2.9, dir: [-0.85, 0.2, -0.38], hemi: 0xffc9a3, hemiI: 0.92, fog: 0xc98a5e, near: 1300, far: 10800, exp: 1.06 },
-      day: { sun: 0xfff0da, sunI: 2.8, dir: [0.58, 0.62, -0.42], hemi: 0xbcd9f2, hemiI: 0.98, fog: 0xbcd4e6, near: 1600, far: 12800, exp: 1.04 },
-      sunset: { sun: 0xff9a4e, sunI: 3.3, dir: [-0.85, 0.17, -0.38], hemi: 0xffc9a3, hemiI: 0.92, fog: 0xc98a5e, near: 1300, far: 10800, exp: 1.06 },
-      night: { sun: 0x8aa8d8, sunI: 0.5, dir: [0.4, 0.5, 0.6], hemi: 0x2c3c5c, hemiI: 0.55, fog: 0x14202f, near: 900, far: 5600, exp: 0.98 }
+      dawn: { sun: 0xffb066, sunI: 2.9, dir: [-0.85, 0.2, -0.38], hemi: 0xffc9a3, hemiI: 0.92, fog: 0xc98a5e, near: 1800, far: 15200, exp: 1.06 },
+      day: { sun: 0xfff0da, sunI: 2.8, dir: [0.58, 0.62, -0.42], hemi: 0xbcd9f2, hemiI: 0.98, fog: 0xbcd4e6, near: 2200, far: 18000, exp: 1.04 },
+      sunset: { sun: 0xff9a4e, sunI: 3.3, dir: [-0.85, 0.17, -0.38], hemi: 0xffc9a3, hemiI: 0.92, fog: 0xc98a5e, near: 1800, far: 15200, exp: 1.06 },
+      night: { sun: 0x8aa8d8, sunI: 0.5, dir: [0.4, 0.5, 0.6], hemi: 0x2c3c5c, hemiI: 0.55, fog: 0x14202f, near: 1200, far: 8000, exp: 0.98 }
     };
     function apply() {
       var p = presets[state.time];
@@ -1463,6 +1751,7 @@
       scene.fog.color.setHex(p.fog);
       scene.fog.near = p.near;
       scene.fog.far = p.far;
+      state.baseFogNear = p.near; state.baseFogFar = p.far;
       renderer.toneMappingExposure = p.exp;
       var w = state.weather;
       rain.visible = (w === 'rain' || w === 'storm' || w === 'snow');
@@ -1494,9 +1783,26 @@
         apply();
       },
       label: function () {
-        return state.time.toUpperCase() + ' · ' + state.weather.toUpperCase();
+        return state.time.toUpperCase() + ' · ' + state.weather.toUpperCase() + ' · ' + state.zone;
       },
       update: function (t, dt, planePos) {
+        /* v8 zone weather: mountain fog, city rain, coastal wind,
+           sea storm cells — blended by where the aircraft actually is */
+        var dp = SD.designPoint(planePos.x, planePos.z);
+        var terrainH = SD.heightAt(planePos.x, planePos.z);
+        var zone = 'VALLEY', zoneGust = 0.08, fogNear = state.baseFogNear, fogFar = state.baseFogFar;
+        var zoneRain = false;
+        if (terrainH < 0.5) { zone = 'SEA STORM'; zoneGust = 0.85; fogNear = 420; fogFar = 3400; zoneRain = true; }
+        else if (terrainH > 145 || planePos.y > 330) { zone = 'MOUNTAIN FOG'; zoneGust = 0.5; fogNear = 260; fogFar = 2600; }
+        else if (dp[0] > 185 && dp[0] < 500 && dp[1] > 225 && dp[1] < 500) { zone = 'CITY RAIN'; zoneGust = 0.34; fogNear = 700; fogFar = 6200; zoneRain = true; }
+        else if (dp[1] > 620) { zone = 'COASTAL WIND'; zoneGust = 0.55; fogNear = 1200; fogFar = 10500; }
+        else if (dp[0] > 450 && dp[1] > 450) { zone = 'PORT HAZE'; zoneGust = 0.28; fogNear = 900; fogFar = 8200; }
+        state.zone = zone; state.zoneGust = zoneGust;
+        if (state.weather !== 'storm' && state.weather !== 'fog') {
+          scene.fog.near += (fogNear - scene.fog.near) * Math.min(1, dt * 0.7);
+          scene.fog.far += (fogFar - scene.fog.far) * Math.min(1, dt * 0.7);
+        }
+        rain.visible = zoneRain || state.weather === 'rain' || state.weather === 'storm' || state.weather === 'snow';
         if (rain.visible) {
           rain.position.set(planePos.x, planePos.y - 40, planePos.z);
           var p = rainGeo.attributes.position;
@@ -1515,9 +1821,9 @@
           state.wind.set(9 + Math.sin(t * 0.9) * 6, 0, 7 + Math.cos(t * 0.7) * 5);
         } else {
           flash.intensity = 0;
-          var coastal = planePos.z > 940 ? 1.5 : 1;
-          var mountain = planePos.y > 190 ? 1.9 : 1;
-          state.wind.set(2.2 * coastal * mountain, 0, 3 * coastal);
+          var zw = 1 + state.zoneGust * 2.6;
+          state.wind.set(2.2 * zw + Math.sin(t * 0.8) * state.zoneGust * 5, 0,
+            3 * zw + Math.cos(t * 0.63) * state.zoneGust * 4);
         }
       }
     };

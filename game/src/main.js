@@ -10,11 +10,11 @@
   var SD = window.SD;
   var params = new URLSearchParams(location.search);
   var shotPose = parseInt(params.get('shot') || '0', 10);
-  var sunset = [1, 5, 6, 12].indexOf(shotPose) >= 0 || params.get('sunset') === '1';
+  var sunset = [1, 5, 6, 10, 12, 13].indexOf(shotPose) >= 0 || params.get('sunset') === '1';
 
   /* ---------- renderer / scene / light rig ---------- */
   var renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
-  renderer.setPixelRatio(shotPose > 0 ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+  renderer.setPixelRatio(/[?&]quality=low/.test(location.search) ? 0.72 : shotPose > 0 ? 1 : Math.min(window.devicePixelRatio || 1, 2));
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -24,15 +24,15 @@
   document.getElementById('scene').appendChild(renderer.domElement);
 
   var scene = new THREE.Scene();
-  scene.fog = new THREE.Fog(sunset ? 0xc98a5e : 0xbcd4e6, sunset ? 1600 : 2000, sunset ? 10800 : 12800);
-  var camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.5, 24000);
+  scene.fog = new THREE.Fog(sunset ? 0xc98a5e : 0xbcd4e6, sunset ? 2200 : 2800, sunset ? 15200 : 18000);
+  var camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.5, 36000);
 
   SD.sunDir = sunset
     ? new THREE.Vector3(-0.85, 0.20, -0.38).normalize()
     : new THREE.Vector3(0.58, 0.42, -0.42).normalize();
   var sun = new THREE.DirectionalLight(sunset ? 0xff9a4e : 0xfff0da, sunset ? 3.3 : 2.7);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(2048, 2048);
+  sun.shadow.mapSize.set(/[?&]quality=low/.test(location.search) ? 1024 : 2048, /[?&]quality=low/.test(location.search) ? 1024 : 2048);
   sun.shadow.camera.left = -780; sun.shadow.camera.right = 780;
   sun.shadow.camera.top = 780; sun.shadow.camera.bottom = -780;
   sun.shadow.camera.near = 200; sun.shadow.camera.far = 4200;
@@ -57,7 +57,7 @@
   if (shotPose === 6) weather.set('sunset', 'clear');
   if (shotPose === 7) weather.set('day', 'storm');
   if (shotPose === 5) weather.set('sunset', 'clear');
-  var autopilot = false, flaps = 0, gearDown = true, engineOn = true, muted = false;
+  var autopilot = false, flaps = 0, gearDown = true, engineOn = true, muted = false, qualityLow = /[?&]quality=low/.test(location.search);
   var difficulty = 'NORMAL'; /* BEGINNER / NORMAL / REALISTIC / FULL — L cycles */
   var prevY = 0, vspeedFpm = 0, atcTimer = 0;
   var plane = SD.buildAircraft();
@@ -75,6 +75,8 @@
       yaw: -Math.PI / 2, pitch: 0, bank: 0,
       speed: 0, throttle: 0, fuel: 100, hull: 100,
       score: 0, combo: 0, comboTimer: 0, ring: 0,
+      money: (function () { try { return JSON.parse(localStorage.getItem('sable-dawn-save') || '{}').money || 0; } catch (e) { return 0; } })(),
+      mission: null, missionSeq: 0,
       airborne: false, finished: false, crashed: false,
       time: 0, wind: new THREE.Vector3(), gust: 0
     };
@@ -103,7 +105,14 @@
     bannerTimer = 2.6;
   }
   function missionText() {
-    if (state.finished) return 'Mail delivered. The island wakes up below you.';
+    if (state.mission) {
+      var m = state.mission;
+      return m.type + ' · ' + m.from.code + ' → ' + m.to.code + ' · ' +
+        Math.round(m.dist) + ' m · pay $' + m.pay + ' · fuel ~' + m.fuelEst + '% · ' +
+        Math.max(0, Math.round(m.deadline)) + 's · ' + (m.picked ? 'DELIVER: land at ' + m.to.name : 'PICKUP: land at ' + m.from.name) +
+        ' · $' + state.money;
+    }
+    if (state.finished) return 'Mail delivered. Press 1-4 for a delivery mission.';
     if (state.ring < SD.RING_SPOTS.length) {
       return 'Ring ' + (state.ring + 1) + ' of 6 — ' + SD.RING_SPOTS[state.ring].label +
         '. Follow the golden arrow.';
@@ -165,8 +174,9 @@
     var stalling = state.airborne && state.speed < 36 - flaps * 5 && !state.finished;
     el.warn.textContent = state.fuel <= 0 ? 'FUEL EMPTY' : state.fuel < 18 ? 'LOW FUEL' :
       stalling ? 'STALL' : state.speed > 165 ? 'OVERSPEED' :
-      state.airborne && state.pos.x > 610 && state.pos.x < 1530 && state.pos.z > 710 &&
-        state.pos.z < 1390 && state.pos.y < 185 ? 'BUILDINGS — CLIMB' :
+      state.airborne && (function(){ var c=SD.mapPoint(330,330);
+        return Math.abs(state.pos.x-c[0])<520 && Math.abs(state.pos.z-c[1])<520; })() &&
+        state.pos.y < 205 ? 'BUILDINGS — CLIMB' :
       state.airborne && aglFt < 140 && state.ring < 6 ? 'TERRAIN' :
       state.airborne && !gearDown && aglFt < 420 && state.ring >= 6 ? 'GEAR UP' :
       state.hull < 32 ? 'HULL CRITICAL' : '';
@@ -182,10 +192,10 @@
       x.beginPath(); x.moveTo(W * gi / 6, 0); x.lineTo(W * gi / 6, Hh); x.stroke();
       x.beginPath(); x.moveTo(0, Hh * gi / 6); x.lineTo(W, Hh * gi / 6); x.stroke();
     }
-    function px(wx) { return (wx / 8200 + 0.5) * W; }
-    function pz(wz) { return (wz / 8200 + 0.5) * Hh; }
+    function px(wx) { return (wx / SD.WORLD_EXTENT + 0.5) * W; }
+    function pz(wz) { return (wz / SD.WORLD_EXTENT + 0.5) * Hh; }
     x.fillStyle = '#4a7a48';
-    x.beginPath(); x.ellipse(px(0), pz(0), W * 0.43, Hh * 0.43, 0, 0, 7); x.fill();
+    x.beginPath(); x.ellipse(px(0), pz(0), W * 0.37, Hh * 0.37, 0, 0, 7); x.fill();
     x.fillStyle = '#6b8a52';
     var isle = SD.mapPoint(1080, 620);
     x.beginPath(); x.ellipse(px(isle[0]), pz(isle[1]), W * 0.045, Hh * 0.04, 0, 0, 7); x.fill();
@@ -214,6 +224,24 @@
     x.fillStyle = '#ffd98a';
     var cityDot = SD.mapPoint(330, 330);
     x.beginPath(); x.arc(px(cityDot[0]), pz(cityDot[1]), big ? 7 : 3, 0, 7); x.fill();
+    /* v8 town + airfield names on the map */
+    SD.TOWNS.forEach(function (t) {
+      var tp = SD.mapPoint(t.x, t.z);
+      x.fillStyle = '#ffe2a0';
+      x.beginPath(); x.arc(px(tp[0]), pz(tp[1]), big ? 5 : 2.2, 0, 7); x.fill();
+      if (big) {
+        x.fillStyle = '#f2ecdc'; x.font = '600 15px system-ui';
+        x.fillText(t.name, px(tp[0]) + 9, pz(tp[1]) + 5);
+      }
+    });
+    SD.AIRFIELDS.forEach(function (a) {
+      x.fillStyle = '#ffffff';
+      x.fillRect(px(a.x) - (big ? 18 : 6), pz(a.z) - 2, big ? 36 : 12, big ? 5 : 3);
+      if (big) {
+        x.fillStyle = '#bfe3ff'; x.font = '700 14px system-ui';
+        x.fillText('✈ ' + a.code, px(a.x) + 22, pz(a.z) + 5);
+      }
+    });
     x.save();
     x.translate(px(state.pos.x), pz(state.pos.z));
     x.rotate(-state.yaw);
@@ -225,8 +253,8 @@
       x.fillStyle = '#f2ecdc'; x.font = '600 21px system-ui';
       x.fillText('SABLE DAWN — WORLD MAP', 22, 34);
       x.font = '16px system-ui';
-      x.fillText('✈ Sable Intl   ● City   ● East Port   ● Beach   ◎ rings = mail route (10x map)', 22, Hh - 22);
-      x.fillText('Volcano NE · Lake centre · Mountain village NW · Delta W · Strait SE', 22, 60);
+      x.fillText('✈ Sable Intl · Eastfield Regional · village strips   ◎ rings = mail route (20x map)', 22, Hh - 22);
+      x.fillText('Lakeview · Kestrel Vale · Westmere · Northwatch · Southgarden · Eastfield · East Port', 22, 60);
     }
   }
   var ATC_LINES = [
@@ -297,6 +325,9 @@
       bannerTimer = 1.1;
     }
     if (e.code === 'KeyR') { resetState(); running = true; el.overlay.style.display = 'none'; }
+    if (['Digit1', 'Digit2', 'Digit3', 'Digit4'].indexOf(e.code) >= 0) {
+      newMission(parseInt(e.code.slice(5), 10) - 1);
+    }
     if (e.code === 'KeyT') { banner('TIME', weather.cycleTime().toUpperCase()); bannerTimer = 1.2; }
     if (e.code === 'KeyY') { banner('WEATHER', weather.cycleWeather().toUpperCase()); bannerTimer = 1.2; }
     if (e.code === 'KeyP') {
@@ -333,11 +364,91 @@
     running = true;
     banner('MAIL RUN', 'SIX RINGS · THEN HOME');
   });
+  /* touch controls drive the same key state as the keyboard */
+  document.querySelectorAll('#touch button').forEach(function (btn) {
+    var hold = btn.getAttribute('data-key'), tap = btn.getAttribute('data-tap');
+    function down(e) {
+      e.preventDefault();
+      if (!running) document.getElementById('startBtn').click();
+      if (hold) keys[hold] = true;
+      if (tap) window.dispatchEvent(new KeyboardEvent('keydown', { code: tap }));
+    }
+    function up(e) { e.preventDefault(); if (hold) keys[hold] = false; }
+    btn.addEventListener('pointerdown', down);
+    btn.addEventListener('pointerup', up);
+    btn.addEventListener('pointercancel', up);
+    btn.addEventListener('pointerleave', up);
+    btn.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+  });
   window.addEventListener('resize', function () {
     camera.aspect = window.innerWidth / window.innerHeight;
     camera.updateProjectionMatrix();
     renderer.setSize(window.innerWidth, window.innerHeight);
   });
+
+  /* ---------- v8 delivery missions ---------- */
+  var MISSION_TYPES = [
+    { name: 'PACKAGE', rate: 0.045, time: 1.0 },
+    { name: 'PASSENGER', rate: 0.075, time: 0.82 },
+    { name: 'MEDICINE', rate: 0.11, time: 0.62 },
+    { name: 'CARGO', rate: 0.06, time: 1.18 }
+  ];
+  function nearestAirfield() {
+    var best = SD.AIRFIELDS[0], bd = 1e18;
+    SD.AIRFIELDS.forEach(function (a) {
+      var d = Math.hypot(state.pos.x - a.x, state.pos.z - a.z);
+      if (d < bd) { bd = d; best = a; }
+    });
+    return best;
+  }
+  function newMission(typeIdx) {
+    var type = MISSION_TYPES[typeIdx] || MISSION_TYPES[0];
+    var from = nearestAirfield();
+    state.missionSeq++;
+    var to = SD.AIRFIELDS[(SD.AIRFIELDS.indexOf(from) + 1 + (state.missionSeq % (SD.AIRFIELDS.length - 1))) % SD.AIRFIELDS.length];
+    var dist = Math.hypot(to.x - from.x, to.z - from.z);
+    state.mission = {
+      type: type.name, from: from, to: to, dist: dist,
+      pay: Math.round(120 + dist * type.rate),
+      fuelEst: Math.min(92, Math.round(8 + dist / 95)),
+      deadline: (dist / 52 + 110) * type.time,
+      picked: airfieldAt() === from && state.speed < 14,
+      active: true
+    };
+    chime(true); banner(type.name + ' MISSION', from.code + ' → ' + to.code + ' · $' + state.mission.pay +
+      ' · ' + Math.round(state.mission.deadline) + 's');
+    bannerTimer = 2.6;
+    return state.mission;
+  }
+  function airfieldAt() {
+    for (var i = 0; i < SD.AIRFIELDS.length; i++) {
+      var a = SD.AIRFIELDS[i];
+      var dx = state.pos.x - a.x, dz = state.pos.z - a.z;
+      var cos = a.axisX, sin = a.axisZ; /* world axis, matches the mesh */
+      var along = dx * cos + dz * sin, cross = -dx * sin + dz * cos;
+      if (Math.abs(along) < a.len / 2 && Math.abs(cross) < a.wid / 2 + 8 &&
+          Math.abs(state.pos.y - (a.h + 6.4)) < 26) return a;
+    }
+    return null;
+  }
+  function missionTouchdown(a) {
+    var m = state.mission;
+    if (!m || state.speed > 14) return;
+    if (!m.picked && a === m.from) {
+      m.picked = true;
+      banner(m.type + ' LOADED', 'DELIVER TO ' + m.to.name.toUpperCase());
+      bannerTimer = 2.2;
+    } else if (m.picked && a === m.to) {
+      var bonus = Math.max(0, Math.round(m.deadline * 0.8));
+      state.money += m.pay + bonus;
+      try { localStorage.setItem('sable-dawn-save', JSON.stringify({ money: state.money, score: state.score, savedAt: Date.now() })); } catch (e) {}
+      state.score += m.pay + bonus;
+      banner(m.type + ' DELIVERED', '+$' + (m.pay + bonus) + ' · BALANCE $' + state.money + ' · 1-4 NEXT');
+      bannerTimer = 3;
+      chime(true);
+      state.mission = null;
+    }
+  }
 
   /* ---------- flight model ---------- */
   function forward() {
@@ -395,7 +506,7 @@
 
     /* thrust vs drag (gear/flaps/spoiler) vs gravity along the flight path */
     var drag = (gearDown ? 7 : 0) + flaps * 5 + (keys.KeyB ? 22 : 0);
-    var targetSpeed = 24 + state.throttle * 104 + (boost ? 30 : 0) - drag;
+    var targetSpeed = 24 + state.throttle * 126 + (boost ? 34 : 0) - drag; /* v8 cruise for 20x map */
     targetSpeed -= Math.sin(state.pitch) * 34;
     state.speed += (targetSpeed - state.speed) * Math.min(1, dt * 0.55);
     if (keys.KeyB && !state.airborne) state.speed = Math.max(0, state.speed - dt * 30); /* brake/reverse */
@@ -423,43 +534,82 @@
 
     var fwd = forward();
     var ms = state.speed * 0.514;
+    if (!state.airborne) {
+      /* ground roll: stay level, steer with bank/rudder keys, and
+         only lift off with speed + a pitch input (or very fast) */
+      state.pitch += (0 - state.pitch) * Math.min(1, dt * 3);
+      state.bank += (0 - state.bank) * Math.min(1, dt * 3);
+      var steer = (keys.ArrowLeft || keys.KeyA || keys.KeyQ ? 1 : 0) -
+                  (keys.ArrowRight || keys.KeyD || keys.KeyE ? 1 : 0);
+      if (state.speed > 3) state.yaw += steer * dt * Math.min(0.55, 14 / state.speed);
+      fwd = forward();
+    }
     state.pos.addScaledVector(fwd, ms * dt);
-    state.pos.addScaledVector(state.wind, dt);
-    if (!state.airborne && state.speed > 44) {
+    if (state.airborne) state.pos.addScaledVector(state.wind, dt);
+    if (!state.airborne && state.speed > 44 && state.throttle > 0.35 &&
+        (pitchTarget > 0.05 || state.speed > 64)) {
       state.airborne = true;
-      banner('AIRBORNE', 'RING 1 — HARBOUR GATE');
+      state.pitch = Math.max(state.pitch, 0.09);
+      banner('AIRBORNE', state.ring < SD.RING_SPOTS.length
+        ? 'RING ' + (state.ring + 1) + ' — ' + SD.RING_SPOTS[state.ring].label
+        : 'BRING HER HOME');
     }
     if (state.airborne && state.speed < 40) state.pos.y -= dt * (40 - state.speed) * 0.22;
 
     /* fuel: consumption by throttle; BEGINNER is unlimited */
     if (state.throttle > 0.02 && difficulty !== 'BEGINNER') {
       var burn = difficulty === 'FULL' ? 1.35 : difficulty === 'REALISTIC' ? 1.15 : 1;
-      state.fuel = Math.max(0, state.fuel - dt * burn * 0.56 * (0.32 + state.throttle * 0.85 + (boost ? 1.5 : 0)));
+      state.fuel = Math.max(0, state.fuel - dt * burn * 0.40 * (0.32 + state.throttle * 0.85 + (boost ? 1.5 : 0)));
     }
     if (state.comboTimer > 0) {
       state.comboTimer -= dt;
       if (state.comboTimer <= 0) state.combo = 0;
     }
+    if (state.mission) {
+      state.mission.deadline -= dt;
+      if (state.mission.deadline <= 0) {
+        banner(state.mission.type + ' EXPIRED', 'PRESS 1-4 FOR A NEW MISSION');
+        bannerTimer = 2.4;
+        state.mission = null;
+      }
+    }
+    /* zone weather turbulence on the aircraft */
+    if (state.airborne && weather.state.zoneGust > 0.25) {
+      state.bank += Math.sin(state.time * 3.7) * dt * weather.state.zoneGust * 0.22;
+      state.pitch += Math.cos(state.time * 3.1) * dt * weather.state.zoneGust * 0.13;
+    }
 
     /* ground / water / landing */
-    var groundY = Math.max(SD.heightAt(state.pos.x, state.pos.z), 0) + 6.4;
-    var onStrip = Math.abs(state.pos.z - SD.RUNWAY.z) < 30 &&
-      Math.abs(state.pos.x - SD.RUNWAY.x) < SD.RUNWAY.len / 2;
+    var field = airfieldAt();
+    var groundY = field ? field.h + 6.4 : Math.max(SD.heightAt(state.pos.x, state.pos.z), 0) + 6.4;
+    var onStrip = !!field;
+    if (!state.airborne && state.pos.y > groundY && state.pos.y - groundY < 4) {
+      state.pos.y = groundY; /* roll downhill glued to the surface */
+    }
     if (state.pos.y <= groundY) {
       var sink = -Math.sin(state.pitch) * state.speed;
-      var aligned = Math.abs(Math.sin(state.yaw)) > 0.92;
-      if (onStrip && state.airborne && sink < 26 && state.speed < 86 && aligned && Math.abs(state.bank) < 0.4) {
+      var fwd2 = forward();
+      var aligned = field ? Math.abs(fwd2.x * field.axisX + fwd2.z * field.axisZ) > 0.86 : false;
+      if (onStrip && sink < 26 && state.speed < 86 && (aligned || !state.airborne) && Math.abs(state.bank) < 0.4) {
+        /* Touchdown / ground roll. airborne MUST clear here and the
+           throttle must stay under pilot control: the old code kept
+           airborne=true and forced throttle down faster than W could
+           raise it, trapping the plane on the strip forever. */
+        var wasAirborne = state.airborne;
+        state.airborne = false;
         state.pos.y = groundY;
         state.pitch *= 0.8; state.bank *= 0.8;
-        state.speed = Math.max(0, state.speed - dt * 26);
-        state.throttle = Math.max(0, state.throttle - dt * 0.8);
-        if (state.ring >= SD.RING_SPOTS.length && !state.finished && state.speed < 14) {
+        if (keys.KeyB) state.speed = Math.max(0, state.speed - dt * 42);
+        else if (state.throttle < 0.42) state.speed = Math.max(0, state.speed - dt * 17);
+        if (wasAirborne && state.speed >= 14) banner('TOUCHDOWN', field.name.toUpperCase() + ' · B BRAKE · W TO GO AGAIN');
+        missionTouchdown(field);
+        if (field === SD.AIRFIELDS[0] && state.ring >= SD.RING_SPOTS.length && !state.finished && state.speed < 14) {
           state.finished = true;
           var bonus = Math.round(state.fuel * 4 + state.hull * 3);
           state.score += bonus;
           banner('MAIL DELIVERED', 'FUEL + HULL BONUS +' + bonus + ' · PRESS R');
           chime(true);
-        } else if (state.ring < SD.RING_SPOTS.length && state.speed < 6) {
+        } else if (state.speed < 6) {
           state.fuel = Math.min(100, state.fuel + dt * 14);
           if (state.fuel > 98) banner('REFUELLED', 'THROTTLE UP AND GO');
         }
@@ -473,15 +623,17 @@
           state.pos.y = groundY;
           state.speed = Math.max(0, state.speed - dt * 40);
           if (state.speed > 52) damage(dt * 7, '');
+          if (state.speed < 44) state.airborne = false; /* settled, can throttle out */
         }
       } else {
         state.pos.y = groundY;
+        if (state.speed < 44) state.airborne = false;
       }
     }
-    if (state.pos.y > 920) state.pos.y = 920;
+    if (state.pos.y > 1180) state.pos.y = 1180;
     var rr = Math.sqrt(state.pos.x * state.pos.x + state.pos.z * state.pos.z);
-    if (rr > 6600) {
-      state.pos.x *= 6600 / rr; state.pos.z *= 6600 / rr;
+    if (rr > 9400) {
+      state.pos.x *= 9400 / rr; state.pos.z *= 9400 / rr;
       banner('TURN BACK', 'THE MAIL ROUTE IS OVER THE ISLAND');
       bannerTimer = 1.4;
     }
@@ -522,7 +674,7 @@
     if (audio.ctx) {
       audio.engine.frequency.value = 54 + state.throttle * 88 + (boost ? 22 : 0);
       audio.engineGain.gain.value = running ? 0.028 + state.throttle * 0.075 : 0;
-      audio.windGain.gain.value = Math.min(0.16, state.speed / 900);
+      audio.windGain.gain.value = Math.min(0.22, state.speed / 900 + weather.state.zoneGust * 0.07);
     }
   }
 
@@ -574,14 +726,29 @@
       desired = state.pos.clone().addScaledVector(fwd, -43)
         .addScaledVector(sideOff, 7).add(new THREE.Vector3(0, 11, 0));
     }
-    var minY = Math.max(SD.heightAt(desired.x, desired.z), 0) + 7;
-    /* chase camera never clips downtown towers */
-    if (desired.x > 610 && desired.x < 1530 && desired.z > 710 && desired.z < 1390) {
-      minY = Math.max(minY, 185);
+    /* camera collision: sample terrain + downtown tower block along
+       the whole plane->camera segment, not just at the endpoint, and
+       clamp the smoothed position too (lerp used to swing the camera
+       through hillsides and towers between frames) */
+    function camFloor(x, z) {
+      var fy = Math.max(SD.heightAt(x, z), 0) + 7;
+      var cityC = SD.mapPoint(330, 330);
+      if (Math.abs(x - cityC[0]) < 520 && Math.abs(z - cityC[1]) < 520) {
+        fy = Math.max(fy, 205); /* downtown towers */
+      }
+      return fy;
     }
-    if (desired.y < minY) desired.y = minY;
+    for (var cs = 0.25; cs <= 1.001; cs += 0.25) {
+      var sx = state.pos.x + (desired.x - state.pos.x) * cs;
+      var sz = state.pos.z + (desired.z - state.pos.z) * cs;
+      var sy = state.pos.y + (desired.y - state.pos.y) * cs;
+      var floorY = camFloor(sx, sz);
+      if (sy < floorY) desired.y += (floorY - sy) / cs;
+    }
     var k = shotPose > 0 ? 1 : Math.min(1, dt * 4.2);
     camPos.lerp(desired, k);
+    var camMinY = camFloor(camPos.x, camPos.z);
+    if (camPos.y < camMinY) camPos.y = camMinY;
     camera.position.copy(camPos);
     var look = state.pos.clone().addScaledVector(fwd, camMode === 2 ? 2 : 30);
     look.y += camMode === 2 ? 1 : 2.5;
@@ -617,7 +784,7 @@
       state.speed = 96; state.throttle = 0.86; state.ring = 4; state.score = 2680; state.combo = 3;
       camMode = 2;
     } else if (n === 4) { /* final approach, runway dead ahead */
-      state.pos.set(SD.RUNWAY.x - 900, 72, SD.RUNWAY.z);
+      state.pos.set(SD.RUNWAY.x - 620, 58, SD.RUNWAY.z);
       state.yaw = -Math.PI / 2; state.pitch = -0.055; state.bank = 0.03;
       state.speed = 68; state.throttle = 0.34; state.ring = 6; state.score = 4120;
       state.fuel = 46; state.hull = 88;
@@ -649,7 +816,7 @@
       state.speed = 82; state.throttle = 0.72; state.ring = 0; state.score = 480;
       camMode = 0;
     } else if (n === 10) { /* high wide overview: separated zones + minimap */
-      at(-640, 880, 640, 320, 300);
+      at(-520, 820, 500, 320, 300);
       state.pitch = -0.10; state.bank = 0.10;
       state.speed = 104; state.throttle = 0.86; state.ring = 0; state.score = 0;
       camMode = 0;
@@ -663,6 +830,18 @@
       state.pitch = -0.06; state.bank = 0.18;
       state.speed = 98; state.throttle = 0.84; state.ring = 1; state.score = 840; state.combo = 2;
       camMode = 0;
+    } else if (n === 13) { /* new town Lakeview + east river */
+      at(150, 55, 255, 300, -30);
+      state.pitch = -0.06; state.bank = 0.16;
+      state.speed = 98; state.throttle = 0.84; state.ring = 2; state.score = 1800;
+      camMode = 0;
+    } else if (n === 14) { /* Eastfield Regional: on the runway axis */
+      var efr = SD.AIRFIELDS[1];
+      state.pos.set(efr.x - efr.axisX * 560, efr.h + 150, efr.z - efr.axisZ * 560);
+      state.yaw = Math.atan2(-efr.axisX, -efr.axisZ);
+      state.pitch = -0.06; state.bank = 0.14;
+      state.speed = 96; state.throttle = 0.82; state.ring = 5; state.score = 3560;
+      camMode = 0;
     }
     state.airborne = true;
     state.fuel = state.fuel || 100;
@@ -675,9 +854,11 @@
     if (n === 5) banner('EAST PORT', 'INDUSTRY BAY — CLEAR OF HOUSING');
     if (n === 6) banner('SKY BRIDGE', 'RAMPS MERGE INTO THE PORT ROAD');
     if (n === 4) banner('FINAL APPROACH', 'STRIP BY THE LIGHTHOUSE');
-    if (n === 10) banner('SABLE DAWN — 10X MAP', 'CITY · AIRPORT · EAST PORT · BEACH');
+    if (n === 10) banner('SABLE DAWN — 20X MAP', 'CITY · 2 AIRPORTS · EAST PORT · NEW TOWNS');
     if (n === 11) banner('DOWNTOWN', 'PORT AND AIRPORT FAR BEYOND');
     if (n === 12) banner('INLAND CORRIDOR', 'RAIL AND HIGHWAY ACROSS THE COUNTRYSIDE');
+    if (n === 13) banner('LAKEVIEW', 'NEW TOWN · EAST RIVER · NORTH RAIL');
+    if (n === 14) banner('EASTFIELD REGIONAL', 'SECOND AIRPORT · EFR');
     bannerTimer = 99;
   }
 
@@ -692,7 +873,7 @@
     worldTime += dt;
     if (shotPose > 0) {
       shotFrames++;
-      world.update(worldTime, dt, new THREE.Vector3(2, 0, 3));
+      world.update(worldTime, dt, new THREE.Vector3(2, 0, 3), state.pos);
       plane.update(worldTime, dt, state.throttle, state.bank);
       placePlane();
       sun.position.copy(state.pos).addScaledVector(SD.sunDir, 2200);
@@ -738,7 +919,7 @@
         : ATC_LINES[(Math.random() * ATC_LINES.length) | 0];
       tone(1240, 0.09, 'sine', 0.05);
     }
-    world.update(worldTime, dt, state.wind);
+    world.update(worldTime, dt, state.wind, state.pos);
     plane.update(worldTime, dt, state.throttle, state.bank);
     placePlane();
     sun.position.copy(state.pos).addScaledVector(SD.sunDir, 2200);
@@ -748,7 +929,7 @@
     renderer.render(scene, camera);
   }
 
-  if (shotPose >= 1 && shotPose <= 12) poseShot(shotPose);
+  if (shotPose >= 1 && shotPose <= 14) poseShot(shotPose);
   else {
     placePlane();
     updateHUD();
@@ -767,13 +948,18 @@
     key: function (code) {
       window.dispatchEvent(new KeyboardEvent('keydown', { code: code }));
     },
+    newMission: newMission, airfieldAt: airfieldAt,
+    step: function (n, dt) { for (var i = 0; i < (n || 1); i++) stepFlight(dt || 1 / 60); },
+    camPos: function () { return camera.position; },
+    keys: function () { return keys; },
+    airfields: function () { return SD.AIRFIELDS; },
     audit: function () {
       var skip = [];
       var suspects = [], byKey = {}, total = 0;
       SD.PLACEMENTS.forEach(function (pl) {
         total++;
-        var h = SD.heightAt(pl.x, pl.z);
-        var dp0 = SD.designPoint(pl.x, pl.z);
+        var dp0 = (pl.dx !== undefined) ? [pl.dx, pl.dz] : SD.designPoint(pl.x, pl.z);
+        var h = SD.designHeight(dp0[0], dp0[1]);
         var intentional = (dp0[0] < -560 && dp0[1] > 520) ||   /* stilt village + mangrove delta */
           (dp0[0] > 450 && dp0[1] > 705) ||                      /* port quay apron/bollards/cranes */
           (dp0[0] > 900 || dp0[0] < -950) ||                     /* islets + their structures */
@@ -781,7 +967,7 @@
           (pl.mat && pl.mat.transparent);                        /* water/river/rice surfaces */
         if (intentional && h < 0.4 && pl.y < 14) { byKey['intentional-water'] = (byKey['intentional-water'] || 0) + 1; return; }
         if (h < 0.4 && pl.y < 14) {
-          var dp = SD.designPoint(pl.x, pl.z);
+          var dp = dp0;
           var key = pl.src + ' mat#' + (pl.mat && pl.mat.color ? pl.mat.color.getHexString() : '?');
           byKey[key] = (byKey[key] || 0) + 1;
           if (suspects.length < 400) suspects.push({
@@ -799,7 +985,7 @@
           for (var i = 0; i < o.count; i++) {
             o.getMatrixAt(i, m); v.setFromMatrixPosition(m);
             instTotal++;
-            if (SD.heightAt(v.x, v.z) < 0.4) {
+            var idp = SD.designPoint(v.x, v.z); if (SD.designHeight(idp[0], idp[1]) < 0.4) {
               instWet++;
               if (instSamples.length < 40) instSamples.push([Math.round(v.x), Math.round(v.z)]);
             }
@@ -814,7 +1000,12 @@
     systems: function () {
       return {
         autopilot: autopilot, flaps: flaps, gearDown: gearDown, engineOn: engineOn,
-        difficulty: difficulty, weather: weather.label(),
+        difficulty: difficulty, weather: weather.label(), zone: weather.state.zone,
+        mission: state.mission ? { type: state.mission.type, from: state.mission.from.code,
+          to: state.mission.to.code, pay: state.mission.pay, picked: state.mission.picked } : null,
+        money: state.money, airfields: SD.AIRFIELDS.map(function (a) { return a.code; }),
+        lodVisible: (SD.LOD_ITEMS || []).filter(function (m) { return m.visible; }).length,
+        lodTotal: (SD.LOD_ITEMS || []).length, perf: SD.perf,
         drawCalls: renderer.info.render.calls,
         triangles: renderer.info.render.triangles
       };

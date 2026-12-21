@@ -20,6 +20,9 @@ home to the strip while the village windows are still lit.
 - **Shift** — boost (burns fuel fast)
 - **C** — chase / cockpit / side camera
 - **R** — restart the run
+- **B** — brake on the ground · **1-4** — delivery missions
+- Touch devices get on-screen throttle / bank / pitch / brake buttons,
+  and the HUD compacts on narrow screens.
 
 Thread each ring clean for a perfect bonus and combo multiplier.
 Mind your fuel, your hull, the stall below 36 kt and the crosswind
@@ -29,8 +32,8 @@ on the strip mid-route and refuel.
 
 ## The world
 
-**v7 — 10x map.** The playable island area is ten times the v5 map
-(about 3.16x in each direction). Terrain height is evaluated through
+**v8 — 20x map.** The playable island area is twenty times the v5 map
+(about 4.47x in each direction; twice the v7 area). Terrain height is evaluated through
 the exact inverse of the zone-spreading deformation, and a programmatic
 placement audit (`__sable.audit()`) verifies no house, building, tree,
 road or rail sits in the sea — only intentional stilt houses, mangroves,
@@ -41,6 +44,18 @@ countryside, river valley, highways and inland rail corridors between
 them; the mail-ring route, minimap/world map, cruise speed and fuel
 burn were retuned for the longer journeys. Roads are merged and
 vegetation instanced to keep draw calls in check.
+
+**v8 additions:** six new towns (Lakeview, Kestrel Vale, Westmere,
+Northwatch, Southgarden, Eastfield) with markets, schools, clinics,
+petrol stations, places of worship, fields and gardens; a second
+airport (Eastfield Regional) plus four village airstrips with real
+AI routes between airfields; delivery missions (package / passenger /
+medicine / cargo, keys **1-4**) with distance, deadline, fuel estimate
+and payment; zone weather (mountain fog, city rain, coastal wind, sea
+storm cells) that pushes the aircraft; living traffic (route planes
+taking off and landing, ships, trains including a northern line, and
+intercity cars); distance/altitude LOD for vegetation, labels and
+movers; town and airfield names on the world map.
 
 A procedural island built to a realism standard: canvas-painted
 textures with Sobel normal maps on every surface, vertex-colour

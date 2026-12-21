@@ -24,7 +24,7 @@
   #scoreBox .big { font-size:30px; font-weight:700; color:#ffd98a; line-height:1; }
   #scoreBox .lbl { font-size:11px; letter-spacing:.24em; color:#bcd2e2; text-transform:uppercase; }
   #combo { font-size:16px; font-weight:700; color:#ffb066; min-height:20px; }
-  #flightBox { left:16px; bottom:16px; min-width:250px; }
+  #flightBox { left:16px; bottom:52px; min-width:250px; }
   #flightBox .row { display:flex; justify-content:space-between; gap:18px; font-size:15px; margin:2px 0; }
   #flightBox .k { color:#bcd2e2; letter-spacing:.14em; font-size:12px; text-transform:uppercase; padding-top:3px; }
   #flightBox .v { font-weight:700; font-variant-numeric: tabular-nums; }
@@ -34,7 +34,7 @@
     font-size:13px; letter-spacing:6px; color:#e8e2ce; transform:translateX(-50%); }
   #compass::after { content:""; position:absolute; left:50%; top:0; width:2px; height:9px;
     background:#ffd98a; transform:translateX(-50%); }
-  #statusBox { right:16px; bottom:16px; width:218px; }
+  #statusBox { right:16px; bottom:52px; width:218px; }
   .bar { margin:7px 0; }
   .bar .lbl { display:flex; justify-content:space-between; font-size:11px;
     letter-spacing:.2em; text-transform:uppercase; color:#bcd2e2; margin-bottom:3px; }
@@ -60,7 +60,7 @@
     border-left:11px solid transparent; border-right:11px solid transparent;
     border-bottom:20px solid rgba(255,184,62,.95);
     filter: drop-shadow(0 2px 5px rgba(0,0,0,.6)); }
-  #help { position:fixed; z-index:10; bottom:16px; left:50%; transform:translateX(-50%);
+  #help { position:fixed; z-index:10; bottom:10px; background:rgba(8,18,30,.72); padding:6px 12px; border-radius:999px; white-space:nowrap; left:50%; transform:translateX(-50%);
     font-size:12.5px; letter-spacing:.06em; color:#d8e4ee; background:rgba(6,24,42,.5);
     border-radius:9px; padding:6px 14px; white-space:nowrap; }
   #help b { color:#ffd98a; }
@@ -80,6 +80,37 @@
   #warn { position:fixed; z-index:11; top:16px; left:50%; transform:translateX(-50%);
     font-size:17px; font-weight:800; letter-spacing:.2em; color:#ff9a7a;
     text-shadow:0 2px 10px rgba(0,0,0,.7); opacity:0; transition:opacity .2s; pointer-events:none; }
+body.big-hud .panel{font-size:18px}body.big-hud #missionText{font-size:18px}body.big-hud #help{font-size:14px}
+  /* touch controls: hidden on desktop, shown for coarse pointers */
+  #touch { display:none; }
+  #touch button { pointer-events:auto; touch-action:none; user-select:none; -webkit-user-select:none;
+    width:58px; height:58px; border-radius:50%; border:1px solid rgba(255,214,150,.55);
+    background:rgba(6,24,42,.55); color:#ffd98a; font-size:20px; font-weight:700; }
+  #touch button:active { background:rgba(255,184,62,.45); }
+  #touch .cluster { position:fixed; z-index:14; display:flex; gap:10px; }
+  #touchL { left:12px; bottom:118px; flex-direction:column; }
+  #touchR { right:12px; bottom:118px; flex-direction:column; align-items:flex-end; }
+  #touchR .row2 { display:flex; gap:10px; }
+  @media (pointer:coarse) { #touch { display:block; } #help { display:none; } }
+  /* narrow screens: panels shrink/stack instead of overlapping */
+  @media (max-width:760px) {
+    #mission { top:8px; left:8px; max-width:46vw; padding:7px 10px; box-sizing:border-box; }
+    #mission h1 { font-size:15px; } #mission .sub { display:none; }
+    #missionText { font-size:12px; } #ringDots { font-size:12px; }
+    #scoreBox { top:8px; right:8px; min-width:0; max-width:42vw; padding:7px 10px; box-sizing:border-box; }
+    #scoreBox .lbl { font-size:9px; letter-spacing:.08em; }
+    #scoreBox .big { font-size:20px; } #combo { font-size:12px; min-height:14px; }
+    #minimap, #atc { display:none !important; }
+    #flightBox { left:8px; bottom:8px; min-width:0; width:44vw; padding:7px 10px; }
+    #flightBox .row { font-size:12px; gap:8px; }
+    #flightBox .row:nth-child(5), #flightBox .row:nth-child(6) { display:none; }
+    #statusBox { right:8px; bottom:8px; width:34vw; padding:7px 10px; }
+    #help { display:none; }
+    #banner { font-size:22px; white-space:normal; width:92vw; }
+    #card { padding:20px 18px; } #card h1 { font-size:30px; }
+    #touchL { bottom:198px; } #touchR { bottom:198px; }
+    #touch button { width:52px; height:52px; font-size:17px; }
+  }
 </style>
 </head>
 <body>
@@ -129,7 +160,28 @@
 <div id="bigmap" style="position:fixed;inset:0;z-index:15;display:none;align-items:center;justify-content:center;background:rgba(4,12,22,.72)">
   <canvas id="bigmapCanvas" width="760" height="760" style="max-width:92vw;max-height:92vh;background:#10283c;border:1px solid rgba(255,214,150,.5);border-radius:14px"></canvas>
 </div>
-<div id="help"><b>W/S</b> throttle <b>A/D</b> bank <b>Q/E</b> rudder <b>F</b> flaps <b>G</b> gear <b>B</b> brake <b>P</b> autopilot <b>C</b> camera <b>T</b> time <b>Y</b> weather <b>M</b> map <b>N</b> mute <b>R</b> restart</div>
+<div id="touch">
+  <div class="cluster" id="touchL">
+    <button data-key="KeyW" aria-label="Throttle up">▲</button>
+    <button data-key="KeyS" aria-label="Throttle down">▼</button>
+    <button data-key="KeyB" aria-label="Brake">■</button>
+  </div>
+  <div class="cluster" id="touchR">
+    <div class="row2">
+      <button data-key="ArrowLeft" aria-label="Bank left">◀</button>
+      <button data-key="ArrowRight" aria-label="Bank right">▶</button>
+    </div>
+    <div class="row2">
+      <button data-key="ArrowUp" aria-label="Pitch up">⤒</button>
+      <button data-key="ArrowDown" aria-label="Pitch down">⤓</button>
+    </div>
+    <div class="row2">
+      <button data-tap="KeyC" aria-label="Camera">CAM</button>
+      <button data-tap="Digit1" aria-label="Mission">JOB</button>
+    </div>
+  </div>
+</div>
+<div id="help"><b>W/S</b> throttle <b>A/D</b> bank <b>Q/E</b> rudder <b>F</b> flaps <b>G</b> gear <b>B</b> brake <b>P</b> autopilot <b>C</b> camera <b>T</b> time <b>Y</b> weather <b>M</b> map <b>1-4</b> missions <b>H</b> big HUD <b>V</b> quality <b>Enter</b> pause <b>N</b> mute <b>R</b> restart</div>
 
 <div id="overlay">
   <div id="card">
