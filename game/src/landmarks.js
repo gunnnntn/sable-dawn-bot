@@ -1712,6 +1712,7 @@
     });
     scene.add(group);
 
+    SD.movers = movers; /* QA: traffic float/sink sampling */
     return {
       group: group,
       update: function (t, dt, planePos) {
@@ -1749,11 +1750,21 @@
           if (rt.phase > 0.99) { rt.phase = 0.99; rt.dir = -1; }
           if (rt.phase < 0.01) { rt.phase = 0.01; rt.dir = 1; }
           var rp = rt.curve.getPointAt(rt.phase), rtan = rt.curve.getTangentAt(rt.phase);
-          var hx = rtan.x * rt.dir, hz = rtan.z * rt.dir;
+          var hl = Math.hypot(rtan.x, rtan.z) || 1;
+          var hx = rtan.x / hl * rt.dir, hz = rtan.z / hl * rt.dir;
           var laneOff = rt.lane || 0;
-          rt.obj.position.set(rp.x - hz * laneOff,
-            SD.heightAt(rp.x, rp.z) + 0.6, rp.z + hx * laneOff);
+          var carX = rp.x - hz * laneOff, carZ = rp.z + hx * laneOff;
+          /* height under the car itself, not the road centre: on a
+             cambered slope or bridge approach the centre sample left
+             cars floating on one side and sunk on the other */
+          rt.obj.position.set(carX, SD.heightAt(carX, carZ) + 0.6, carZ);
+          rt.obj.rotation.order = 'YXZ';
           rt.obj.rotation.y = -Math.atan2(hz, hx);
+          /* pitch with the grade so the nose does not bury itself
+             uphill or hover downhill (roads reach 71% grade) */
+          var hAhead = SD.heightAt(carX + hx * 7, carZ + hz * 7);
+          var hBehind = SD.heightAt(carX - hx * 7, carZ - hz * 7);
+          rt.obj.rotation.z = Math.atan2(hAhead - hBehind, 14);
           rt.obj.visible = !planePos || Math.hypot(planePos.x - rp.x, planePos.z - rp.z) < 5200;
         });
         movers.trains.forEach(function (tr) {
@@ -1763,7 +1774,10 @@
           var p = tr.curve.getPointAt(tr.phase);
           var tan = tr.curve.getTangentAt(tr.phase);
           tr.obj.position.set(p.x - tan.z * (tr.off || 0), p.y + 0.4, p.z + tan.x * (tr.off || 0));
+          tr.obj.rotation.order = 'YXZ';
           tr.obj.rotation.y = -Math.atan2(tan.z, tan.x) + (tr.dir < 0 ? Math.PI : 0);
+          tr.obj.rotation.z = Math.atan2(tan.y * tr.dir,
+            Math.hypot(tan.x, tan.z) || 1);
         });
         movers.spinners.forEach(function (sp) {
           sp.obj.rotation[sp.axis] += sp.speed * dt;
@@ -1794,13 +1808,31 @@
           if (cyc < 0.16) y = a.h + 6 + (cruise - a.h) * (cyc / 0.16) * (cyc / 0.16);
           else if (cyc > 0.84) y = b.h + 6 + (cruise - b.h) * Math.pow((1 - cyc) / 0.16, 2);
           else y = cruise + Math.sin(t * 0.4 + p.phase * 9) * 10;
+          /* never clip a peak between airfields: cruise clears terrain */
+          if (cyc >= 0.16 && cyc <= 0.84)
+            y = Math.max(y, SD.heightAt(x, z) + 85);
           p.obj.position.set(x, y, z);
           /* YXZ: yaw first, then pitch about the wing axis and bank
              about the fuselage. Default XYZ turned the bank into a
              nose-up/nose-down pitch on north/south legs, so traffic
              looked vertical. Nose is +x in aiPlane local space. */
           p.obj.rotation.order = 'YXZ';
-          p.obj.rotation.y = Math.atan2(-(b.x - a.x), -(b.z - a.z)) + Math.PI / 2;
+          var routeYaw = Math.atan2(-(b.x - a.x), -(b.z - a.z)) + Math.PI / 2;
+          /* leave/arrive along the runway axis, blending to the route
+             heading in the climb (was: sideways across the terminal) */
+          var axSign = ((b.x - a.x) * a.axisX + (b.z - a.z) * a.axisZ) >= 0 ? 1 : -1;
+          var depYaw = Math.atan2(-a.axisX * axSign, -a.axisZ * axSign) + Math.PI / 2;
+          var bxSign = ((a.x - b.x) * b.axisX + (a.z - b.z) * b.axisZ) >= 0 ? 1 : -1;
+          var arrYaw = Math.atan2(b.axisX * bxSign, b.axisZ * bxSign) + Math.PI / 2;
+          function blendYaw(from, to, t) {
+            var d = to - from;
+            while (d > Math.PI) d -= Math.PI * 2;
+            while (d < -Math.PI) d += Math.PI * 2;
+            return from + d * Math.max(0, Math.min(1, t));
+          }
+          p.obj.rotation.y = cyc < 0.16 ? blendYaw(depYaw, routeYaw, cyc / 0.16)
+            : cyc > 0.84 ? blendYaw(routeYaw, arrYaw, (cyc - 0.84) / 0.16)
+            : routeYaw;
           p.obj.rotation.z = cyc < 0.16 ? 0.16 : cyc > 0.84 ? -0.13 : Math.sin(t * 0.5) * 0.02;
           p.obj.rotation.x = Math.sin(t * 0.5 + p.phase * 7) * 0.05;
           p.obj.visible = !planePos || Math.hypot(planePos.x - x, planePos.z - z) < 8000;

@@ -21,8 +21,11 @@ home to the strip while the village windows are still lit.
 - **C** — chase / cockpit / side camera
 - **R** — restart the run
 - **B** — brake on the ground · **1-4** — delivery missions
-- Touch devices get on-screen throttle / bank / pitch / brake buttons,
-  and the HUD compacts on narrow screens.
+- Touch devices get the full control set on screen — throttle, brake,
+  boost, bank, pitch, flaps, gear, camera, mission (JOB cycles the four
+  delivery types), map and restart — with text labels, multi-touch
+  (throttle + bank together), safe-area insets, a portrait chase camera
+  that pulls back so the wingspan fits, and a compact narrow HUD.
 
 Thread each ring clean for a perfect bonus and combo multiplier.
 Mind your fuel, your hull, the stall below 36 kt and the crosswind
@@ -55,6 +58,14 @@ switchback legs are all straight runs; street lamps, power poles,
 parked and moving traffic follow the same straight lines in their
 lanes. `SD.auditRoads()` (in `__sable.audit()`) samples every run for
 water incursion and grade.
+
+**v11 — phone-complete + traffic truth.** Touch controls now cover every
+flight-critical key (boost/flaps/gear/map/restart were keyboard-only, so a
+crash on a phone was a dead end); holding a toggle key no longer re-toggles
+it 30×/s; restart resets flaps/gear/autopilot; route cars sit at the height
+under their own lane and pitch with the grade; trains pitch with the track;
+AI airliners clear terrain and depart/arrive along the runway axis; the
+minimap is sampled from the real heightfield instead of a green disc.
 
 **v8 additions:** six new towns (Lakeview, Kestrel Vale, Westmere,
 Northwatch, Southgarden, Eastfield) with markets, schools, clinics,

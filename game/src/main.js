@@ -99,6 +99,8 @@
   for (var ci = 0; ci < 3; ci++) strip += 'N · · · NE · · · E · · · SE · · · S · · · SW · · · W · · · NW · · · ';
   el.compassStrip.textContent = strip;
   var bannerTimer = 0;
+  var touchUI = window.matchMedia && window.matchMedia('(pointer:coarse)').matches;
+  var restartHint = touchUI ? 'TAP RST TO FLY AGAIN' : 'PRESS R TO FLY AGAIN';
   /* minor = settings feedback (camera/time/flaps...): smaller, shorter.
      Major banners are for events the pilot must not miss. */
   function banner(main, sub, minor) {
@@ -134,8 +136,10 @@
   }
   function updateHUD() {
     var headingDeg = ((-state.yaw * 180 / Math.PI) % 360 + 360) % 360;
-    el.alt.textContent = Math.max(0, Math.round((state.pos.y - 6) * 3.28)) + ' ft · AGL ' +
-      Math.max(0, Math.round((state.pos.y - Math.max(SD.heightAt(state.pos.x, state.pos.z), 0)) * 3.28)) + ' ft';
+    var aglNow = Math.max(0, Math.round((state.pos.y - Math.max(SD.heightAt(state.pos.x, state.pos.z), 0)) * 3.28));
+    el.alt.textContent = window.innerWidth < 760
+      ? aglNow + ' ft AGL'
+      : Math.max(0, Math.round((state.pos.y - 6) * 3.28)) + ' ft · AGL ' + aglNow + ' ft';
     el.speed.textContent = Math.round(state.speed) + ' kt';
     el.heading.textContent = ('00' + Math.round(headingDeg)).slice(-3) + '°';
     el.score.textContent = state.score.toLocaleString('en-US');
@@ -197,25 +201,47 @@
     el.warn.style.opacity = el.warn.textContent ? 1 : 0;
     drawMap(el.minimap, false);
   }
+  /* minimap terrain: sampled once from the real heightfield (the old
+     green disc told the pilot nothing about coast, peaks or lake) */
+  var mapTerrainCanvas = null;
+  var MAP_EXTENT = 9200; /* island fills the map; WORLD_EXTENT left it a blob */
+  function mapTerrain() {
+    if (mapTerrainCanvas) return mapTerrainCanvas;
+    var N = 110, cv = document.createElement('canvas');
+    cv.width = N; cv.height = N;
+    var x = cv.getContext('2d'), img = x.createImageData(N, N);
+    var hs = [];
+    for (var j = 0; j < N; j++) for (var i = 0; i < N; i++) {
+      hs.push(SD.heightAt((i / (N - 1) - 0.5) * MAP_EXTENT,
+                          (j / (N - 1) - 0.5) * MAP_EXTENT));
+    }
+    function col(h) {
+      return h < -8 ? [18, 60, 92] : h < 0.4 ? [29, 90, 122] : h < 3 ? [216, 192, 150]
+        : h < 45 ? [74, 122, 72] : h < 110 ? [56, 96, 60] : h < 195 ? [128, 116, 92]
+        : h < 265 ? [150, 146, 138] : [232, 228, 218];
+    }
+    for (var k = 0; k < N * N; k++) {
+      var c = col(hs[k]), shade = 1 + Math.max(-0.22, Math.min(0.22,
+        ((hs[k + 1] !== undefined ? hs[k + 1] : hs[k]) - hs[k]) * 0.012));
+      img.data[k * 4] = c[0] * shade; img.data[k * 4 + 1] = c[1] * shade;
+      img.data[k * 4 + 2] = c[2] * shade; img.data[k * 4 + 3] = 255;
+    }
+    x.putImageData(img, 0, 0);
+    mapTerrainCanvas = cv;
+    return cv;
+  }
   function drawMap(cv, big) {
     if (!cv || !cv.getContext) return;
     var x = cv.getContext('2d'), W = cv.width, Hh = cv.height;
     x.fillStyle = '#16405e'; x.fillRect(0, 0, W, Hh);
+    x.drawImage(mapTerrain(), 0, 0, W, Hh);
     x.strokeStyle = 'rgba(255,255,255,.16)'; x.lineWidth = 1;
     for (var gi = 1; gi < 6; gi++) {
       x.beginPath(); x.moveTo(W * gi / 6, 0); x.lineTo(W * gi / 6, Hh); x.stroke();
       x.beginPath(); x.moveTo(0, Hh * gi / 6); x.lineTo(W, Hh * gi / 6); x.stroke();
     }
-    function px(wx) { return (wx / SD.WORLD_EXTENT + 0.5) * W; }
-    function pz(wz) { return (wz / SD.WORLD_EXTENT + 0.5) * Hh; }
-    x.fillStyle = '#4a7a48';
-    x.beginPath(); x.ellipse(px(0), pz(0), W * 0.37, Hh * 0.37, 0, 0, 7); x.fill();
-    x.fillStyle = '#6b8a52';
-    var isle = SD.mapPoint(1080, 620);
-    x.beginPath(); x.ellipse(px(isle[0]), pz(isle[1]), W * 0.045, Hh * 0.04, 0, 0, 7); x.fill();
-    x.fillStyle = '#d8c096';
-    var desert = SD.mapPoint(-1020, 780);
-    x.beginPath(); x.ellipse(px(desert[0]), pz(desert[1]), W * 0.055, Hh * 0.045, 0, 0, 7); x.fill();
+    function px(wx) { return (wx / MAP_EXTENT + 0.5) * W; }
+    function pz(wz) { return (wz / MAP_EXTENT + 0.5) * Hh; }
     /* zone markers so the separated districts read on the map */
     [[330, 330, '#ffd98a'], [690, 640, '#ff9a5e'], [-140, 724, '#ffe9b0'],
      [0, 95, '#cfe8a8'], [-306, 128, '#e8d8b0'], [560, -520, '#ff7a4a']].forEach(function (zn) {
@@ -333,12 +359,19 @@
   window.addEventListener('keydown', function (e) {
     keys[e.code] = true;
     if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].indexOf(e.code) >= 0) e.preventDefault();
+    if (e.repeat) return; /* holding C/F/G/H... toggles once, not 30x/s */
     if (e.code === 'KeyC' && running) {
       camMode = (camMode + 1) % 3;
       banner(['CHASE CAMERA', 'COCKPIT', 'SIDE CAMERA'][camMode], '', true);
       bannerTimer = 1.1;
     }
-    if (e.code === 'KeyR') { resetState(); running = true; el.overlay.style.display = 'none'; showHelp(8); }
+    if (e.code === 'KeyR') {
+      resetState();
+      flaps = 0; gearDown = true; autopilot = false; camMode = 0;
+      lastRingSide = null; keys = {};
+      running = true; el.overlay.style.display = 'none';
+      banner('MAIL RUN', 'SIX RINGS · THEN HOME'); showHelp(8); showATC(7);
+    }
     if (['Digit1', 'Digit2', 'Digit3', 'Digit4'].indexOf(e.code) >= 0) {
       newMission(parseInt(e.code.slice(5), 10) - 1);
     }
@@ -385,19 +418,36 @@
     showHelp(12); showATC(7);
   });
   /* touch controls drive the same key state as the keyboard */
+  var jobCycle = 0;
   document.querySelectorAll('#touch button').forEach(function (btn) {
     var hold = btn.getAttribute('data-key'), tap = btn.getAttribute('data-tap');
+    var active = {}; /* pointerId -> true, so two thumbs never fight */
     function down(e) {
       e.preventDefault();
+      try { btn.setPointerCapture(e.pointerId); } catch (err) {}
+      active[e.pointerId] = true;
+      btn.classList.add('on');
       if (!running) document.getElementById('startBtn').click();
       if (hold) keys[hold] = true;
-      if (tap) window.dispatchEvent(new KeyboardEvent('keydown', { code: tap }));
+      if (tap === 'JOB') { /* cycle PACKAGE/PASSENGER/MEDICINE/CARGO */
+        window.dispatchEvent(new KeyboardEvent('keydown',
+          { code: 'Digit' + (jobCycle % 4 + 1) }));
+        jobCycle++;
+      } else if (tap) {
+        window.dispatchEvent(new KeyboardEvent('keydown', { code: tap }));
+      }
     }
-    function up(e) { e.preventDefault(); if (hold) keys[hold] = false; }
+    function up(e) {
+      e.preventDefault();
+      delete active[e.pointerId];
+      if (!Object.keys(active).length) {
+        btn.classList.remove('on');
+        if (hold) keys[hold] = false;
+      }
+    }
     btn.addEventListener('pointerdown', down);
     btn.addEventListener('pointerup', up);
     btn.addEventListener('pointercancel', up);
-    btn.addEventListener('pointerleave', up);
     btn.addEventListener('contextmenu', function (e) { e.preventDefault(); });
   });
   window.addEventListener('resize', function () {
@@ -490,7 +540,7 @@
     tone(90, 0.4, 'square', 0.25, 45);
     if (state.hull <= 0 && !state.crashed) {
       state.crashed = true;
-      banner('DOWN IN THE SABLE SEA', 'PRESS R TO FLY AGAIN');
+      banner('DOWN IN THE SABLE SEA', restartHint);
     } else if (why) banner(why, 'HULL ' + Math.round(state.hull) + '%');
   }
 
@@ -588,7 +638,7 @@
     if (state.mission) {
       state.mission.deadline -= dt;
       if (state.mission.deadline <= 0) {
-        banner(state.mission.type + ' EXPIRED', 'PRESS 1-4 FOR A NEW MISSION');
+        banner(state.mission.type + ' EXPIRED', touchUI ? 'TAP JOB FOR A NEW MISSION' : 'PRESS 1-4 FOR A NEW MISSION');
         bannerTimer = 2.4;
         state.mission = null;
       }
@@ -627,7 +677,7 @@
           state.finished = true;
           var bonus = Math.round(state.fuel * 4 + state.hull * 3);
           state.score += bonus;
-          banner('MAIL DELIVERED', 'FUEL + HULL BONUS +' + bonus + ' · PRESS R');
+          banner('MAIL DELIVERED', 'FUEL + HULL BONUS +' + bonus + ' · ' + restartHint);
           chime(true);
         } else if (state.speed < 6) {
           state.fuel = Math.min(100, state.fuel + dt * 14);
@@ -700,6 +750,10 @@
 
   /* ---------- cameras ---------- */
   var camPos = new THREE.Vector3(-300, 60, 640);
+  function portraitPull() {
+    var aspect = window.innerWidth / Math.max(1, window.innerHeight);
+    return Math.max(1, Math.min(1.9, 1.15 / aspect));
+  }
   function placePlane() {
     plane.position.copy(state.pos);
     plane.rotation.order = 'YXZ';
@@ -739,11 +793,12 @@
       desired = state.pos.clone().addScaledVector(wingSide, 26).add(new THREE.Vector3(0, 4, 0));
     } else if (camMode === 2) {
       var side = new THREE.Vector3(fwd.z, 0, -fwd.x).normalize();
-      desired = state.pos.clone().addScaledVector(side, 52).add(new THREE.Vector3(0, 9, 0));
+      desired = state.pos.clone().addScaledVector(side, 52 * portraitPull()).add(new THREE.Vector3(0, 9, 0));
     } else {
-      /* close chase: the big commuter fills the frame, ring stays ahead */
+      /* close chase: the big commuter fills the frame, ring stays ahead;
+         portrait phones pull back or the wings leave the screen */
       var sideOff = new THREE.Vector3(fwd.z, 0, -fwd.x).normalize();
-      desired = state.pos.clone().addScaledVector(fwd, -43)
+      desired = state.pos.clone().addScaledVector(fwd, -43 * portraitPull())
         .addScaledVector(sideOff, 7).add(new THREE.Vector3(0, 11, 0));
     }
     /* camera collision: sample terrain + downtown tower block along

@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Sable Dawn — Archipelago Mail</title>
 <style>
   html, body { margin:0; padding:0; height:100%; overflow:hidden; background:#1a2733;
@@ -123,17 +123,28 @@
   @media (prefers-reduced-motion: reduce) {
     #banner, #help, #atc, #warn, .bar .fill { transition:none; }
   }
-  /* touch controls: hidden on desktop, shown for coarse pointers */
+  /* touch controls: hidden on desktop, shown for coarse pointers.
+     Every flight-critical key has a touch twin (boost/flaps/gear/map/
+     restart included — a crash must never be a dead end on a phone),
+     each button carries a text label, not a bare glyph. */
   #touch { display:none; }
   #touch button { pointer-events:auto; touch-action:none; user-select:none; -webkit-user-select:none;
+    -webkit-tap-highlight-color:transparent;
     width:58px; height:58px; border-radius:50%; border:1px solid rgba(255,214,150,.55);
-    background:rgba(6,24,42,.55); color:#ffd98a; font-size:20px; font-weight:700; }
-  #touch button:active { background:rgba(255,184,62,.45); }
+    background:rgba(6,24,42,.55); color:#ffd98a; font-size:19px; font-weight:700;
+    display:flex; flex-direction:column; align-items:center; justify-content:center; gap:0; padding:0; }
+  #touch button small { font-size:9.5px; letter-spacing:.12em; font-weight:700; color:#f2ecdc; line-height:1; }
+  #touch button:active, #touch button.on { background:rgba(255,184,62,.5); }
   #touch .cluster { position:fixed; z-index:14; display:flex; gap:10px; }
-  #touchL { left:12px; bottom:118px; flex-direction:column; }
-  #touchR { right:12px; bottom:118px; flex-direction:column; align-items:flex-end; }
+  #touchL { left:calc(12px + env(safe-area-inset-left)); bottom:calc(118px + env(safe-area-inset-bottom)); flex-direction:column; }
+  #touchR { right:calc(12px + env(safe-area-inset-right)); bottom:calc(118px + env(safe-area-inset-bottom)); flex-direction:column; align-items:flex-end; }
   #touchR .row2 { display:flex; gap:10px; }
-  @media (pointer:coarse) { #touch { display:block; } #help { display:none; } }
+  /* map + restart pills sit top-centre, clear of mission/score panels */
+  #touchTop { left:50%; transform:translateX(-50%); top:calc(148px + env(safe-area-inset-top)); }
+  #touchTop button { width:58px; height:44px; border-radius:22px; font-size:13px; letter-spacing:.1em; }
+  #card .keys-touch { display:none; }
+  @media (pointer:coarse) { #touch { display:block; } #help { display:none; }
+    #card .keys { display:none; } #card .keys-touch { display:block; } }
   /* narrow screens: panels shrink/stack instead of overlapping */
   @media (max-width:760px) {
     #mission { top:8px; left:8px; max-width:46vw; padding:7px 10px; box-sizing:border-box; }
@@ -150,8 +161,12 @@
     #banner { font-size:20px; width:92vw; }
     #banner.minor { font-size:14px; }
     #card { padding:20px 18px; } #card h1 { font-size:30px; }
-    #touchL { bottom:198px; } #touchR { bottom:198px; }
-    #touch button { width:52px; height:52px; font-size:17px; }
+    #touchL { bottom:calc(198px + env(safe-area-inset-bottom)); }
+    #touchR { bottom:calc(198px + env(safe-area-inset-bottom)); }
+    #touch button { width:52px; height:52px; font-size:16px; }
+    #touchTop { top:calc(146px + env(safe-area-inset-top)); }
+    #touchTop button { width:54px; height:42px; font-size:12px; }
+    #flightBox .v { white-space:nowrap; font-size:11.5px; }
   }
 </style>
 </head>
@@ -203,23 +218,32 @@
   <canvas id="bigmapCanvas" width="760" height="760" style="max-width:92vw;max-height:92vh;background:#10283c;border:1px solid rgba(255,214,150,.5);border-radius:14px"></canvas>
 </div>
 <div id="touch">
+  <div class="cluster" id="touchTop">
+    <button data-tap="KeyM" aria-label="Map">MAP</button>
+    <button data-tap="KeyR" aria-label="Restart">RST</button>
+  </div>
   <div class="cluster" id="touchL">
-    <button data-key="KeyW" aria-label="Throttle up">▲</button>
-    <button data-key="KeyS" aria-label="Throttle down">▼</button>
-    <button data-key="KeyB" aria-label="Brake">■</button>
+    <button data-key="KeyW" aria-label="Throttle up">▲<small>THR</small></button>
+    <button data-key="KeyS" aria-label="Throttle down">▼<small>THR</small></button>
+    <button data-key="KeyB" aria-label="Brake">■<small>BRK</small></button>
+    <button data-key="ShiftLeft" aria-label="Boost">»<small>BOOST</small></button>
   </div>
   <div class="cluster" id="touchR">
     <div class="row2">
-      <button data-key="ArrowLeft" aria-label="Bank left">◀</button>
-      <button data-key="ArrowRight" aria-label="Bank right">▶</button>
+      <button data-key="ArrowLeft" aria-label="Bank left">◀<small>BANK</small></button>
+      <button data-key="ArrowRight" aria-label="Bank right">▶<small>BANK</small></button>
     </div>
     <div class="row2">
-      <button data-key="ArrowUp" aria-label="Pitch up">⤒</button>
-      <button data-key="ArrowDown" aria-label="Pitch down">⤓</button>
+      <button data-key="ArrowUp" aria-label="Pitch up">⤒<small>NOSE</small></button>
+      <button data-key="ArrowDown" aria-label="Pitch down">⤓<small>NOSE</small></button>
     </div>
     <div class="row2">
       <button data-tap="KeyC" aria-label="Camera">CAM</button>
-      <button data-tap="Digit1" aria-label="Mission">JOB</button>
+      <button data-tap="JOB" aria-label="Mission">JOB</button>
+    </div>
+    <div class="row2">
+      <button data-tap="KeyF" aria-label="Flaps">FLAP</button>
+      <button data-tap="KeyG" aria-label="Gear">GEAR</button>
     </div>
   </div>
 </div>
@@ -238,6 +262,11 @@
       <b>W</b>/<b>S</b> throttle &nbsp; <b>A</b>/<b>D</b> or <b>←</b>/<b>→</b> bank &nbsp;
       <b>↑</b>/<b>↓</b> pitch<br>
       <b>Shift</b> boost &nbsp; <b>C</b> chase / cockpit / side &nbsp; <b>R</b> restart
+    </div>
+    <div class="keys keys-touch">
+      Left thumb <b>THR</b> throttle · <b>BRK</b> brake · <b>BOOST</b><br>
+      Right thumb <b>BANK</b> turn · <b>NOSE</b> climb / descend<br>
+      <b>FLAP</b> <b>GEAR</b> <b>CAM</b> <b>JOB</b> missions · <b>MAP</b> <b>RST</b> restart
     </div>
     <button id="startBtn">TAKE OFF</button>
   </div>
