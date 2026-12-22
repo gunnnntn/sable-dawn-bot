@@ -14,7 +14,12 @@
 
   /* ---------- renderer / scene / light rig ---------- */
   var renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
-  renderer.setPixelRatio(/[?&]quality=low/.test(location.search) ? 0.72 : shotPose > 0 ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+  var coarsePointer = window.matchMedia && window.matchMedia('(pointer:coarse)').matches;
+  /* v12 perf: phones cap at 1.5 (was 2 = 78% more pixels for no visible
+     gain at arm's length); adaptive step-down below if frames stay slow */
+  var pixelRatioCap = /[?&]quality=low/.test(location.search) ? 0.72
+    : shotPose > 0 ? 1 : Math.min(window.devicePixelRatio || 1, coarsePointer ? 1.5 : 2);
+  renderer.setPixelRatio(pixelRatioCap);
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -32,7 +37,8 @@
     : new THREE.Vector3(0.58, 0.42, -0.42).normalize();
   var sun = new THREE.DirectionalLight(sunset ? 0xff9a4e : 0xfff0da, sunset ? 3.3 : 2.7);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(/[?&]quality=low/.test(location.search) ? 1024 : 2048, /[?&]quality=low/.test(location.search) ? 1024 : 2048);
+  var shadowSize = (/[?&]quality=low/.test(location.search) || coarsePointer) ? 1024 : 2048;
+  sun.shadow.mapSize.set(shadowSize, shadowSize);
   sun.shadow.camera.left = -780; sun.shadow.camera.right = 780;
   sun.shadow.camera.top = 780; sun.shadow.camera.bottom = -780;
   sun.shadow.camera.near = 200; sun.shadow.camera.far = 4200;
@@ -49,6 +55,130 @@
 
   SD.buildTextures();
   var world = SD.buildWorld(scene, sunset);
+
+  /* ---------- obstacle height grid (v12 collision, all areas) ----------
+     One 22 m cell map {top, base} built once from the finished world:
+     (1) vertices of the big merged-by-material meshes — exact roof /
+         deck heights and footprints for towers, houses, warehouses,
+         cranes, hangars, terminals, bridge decks and pylons in every
+         town, the port and every airfield (terrain/sea are the only
+         vertex-coloured meshes; transparent water/glass is skipped,
+         but a glass tower still registers via its concrete cornice);
+     (2) SD.PLACEMENTS part centres (+2 m pad) as a safety net for
+         parts in small meshes the vertex pass skips;
+     (3) instanced trees/lamps (geometry top x instance scale), so
+         tall pines count too. Moving things (ships, cars, birds,
+         rotors) are individual meshes and deliberately excluded.
+     A cell whose geometry reaches well below its top (base <= top-12)
+     is a solid column; a thin cell (bridge/highway deck) only
+     collides in its own height band, so flying UNDER a bridge stays
+     legal while hitting the deck does not. */
+  var OB_CELL = 22, obGrid = new Map(), obStats = { cells: 0, vertexMeshes: 0, placements: 0, instanced: 0, buildMs: 0 };
+  function obInsert(x, top, z, base) {
+    var key = (Math.floor(x / OB_CELL) + 600) * 4096 + (Math.floor(z / OB_CELL) + 600);
+    var c = obGrid.get(key);
+    if (!c) { obGrid.set(key, { top: top, base: base }); return; }
+    if (top > c.top) c.top = top;
+    if (base < c.base) c.base = base;
+  }
+  function obCell(x, z) {
+    return obGrid.get((Math.floor(x / OB_CELL) + 600) * 4096 + (Math.floor(z / OB_CELL) + 600)) || null;
+  }
+  function obTopNear(x, z) { /* 3x3 max: camera margin at cell corners */
+    var best = -Infinity;
+    for (var i = -1; i <= 1; i++) for (var j = -1; j <= 1; j++) {
+      var c = obCell(x + i * OB_CELL, z + j * OB_CELL);
+      if (c && c.top > best) best = c.top;
+    }
+    return best;
+  }
+  (function buildObstacles() {
+    var t0 = performance.now();
+    scene.updateMatrixWorld(true);
+    scene.traverse(function (o) {
+      if (o.isInstancedMesh) {
+        if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
+        var bb = o.geometry.boundingBox;
+        if (bb.max.y < 9) return; /* grass/bushes/rocks: terrain floor covers them */
+        var m = new THREE.Matrix4(), e;
+        for (var i = 0; i < o.count; i++) {
+          o.getMatrixAt(i, m); e = m.elements;
+          var sy = Math.abs(e[5]) || 1;
+          obInsert(e[12], e[13] + bb.max.y * sy, e[14], e[13] + bb.min.y * sy);
+          obStats.instanced++;
+        }
+        return;
+      }
+      if (!o.isMesh || !o.geometry || !o.geometry.attributes.position) return;
+      var pos = o.geometry.attributes.position;
+      var mat = o.material;
+      if (pos.count < 6000 || !mat || mat.transparent || mat.vertexColors || mat.isShaderMaterial) return;
+      obStats.vertexMeshes++;
+      var me = o.matrixWorld.elements;
+      var ident = Math.abs(me[0] - 1) < 1e-6 && Math.abs(me[5] - 1) < 1e-6 && Math.abs(me[10] - 1) < 1e-6 &&
+        Math.abs(me[1]) < 1e-6 && Math.abs(me[4]) < 1e-6 && Math.abs(me[8]) < 1e-6 &&
+        Math.abs(me[2]) < 1e-6 && Math.abs(me[6]) < 1e-6 && Math.abs(me[9]) < 1e-6;
+      var arr = pos.array;
+      for (var v = 0; v < pos.count; v++) {
+        var vx = arr[v * 3], vy = arr[v * 3 + 1], vz = arr[v * 3 + 2], wx, wy, wz;
+        if (ident) { wx = vx + me[12]; wy = vy + me[13]; wz = vz + me[14]; }
+        else {
+          wx = me[0] * vx + me[4] * vy + me[8] * vz + me[12];
+          wy = me[1] * vx + me[5] * vy + me[9] * vz + me[13];
+          wz = me[2] * vx + me[6] * vy + me[10] * vz + me[14];
+        }
+        obInsert(wx, wy, wz, wy);
+      }
+      /* long thin parts (bridge decks, terminal/warehouse roofs) only
+         have corner vertices: rasterise large high triangles at ~11 m
+         so their whole footprint registers, not just the corners */
+      var idx = o.geometry.index;
+      if (idx) {
+        function wpt(vi, out) {
+          var x = arr[vi * 3], y = arr[vi * 3 + 1], z = arr[vi * 3 + 2];
+          if (ident) { out[0] = x + me[12]; out[1] = y + me[13]; out[2] = z + me[14]; }
+          else {
+            out[0] = me[0] * x + me[4] * y + me[8] * z + me[12];
+            out[1] = me[1] * x + me[5] * y + me[9] * z + me[13];
+            out[2] = me[2] * x + me[6] * y + me[10] * z + me[14];
+          }
+        }
+        var A = [0, 0, 0], B = [0, 0, 0], C = [0, 0, 0];
+        for (var ti = 0; ti + 2 < idx.count; ti += 3) {
+          wpt(idx.getX(ti), A); wpt(idx.getX(ti + 1), B); wpt(idx.getX(ti + 2), C);
+          var topY = Math.max(A[1], B[1], C[1]);
+          if (topY < 16) continue;
+          var diag = Math.hypot(Math.max(A[0], B[0], C[0]) - Math.min(A[0], B[0], C[0]),
+                                Math.max(A[2], B[2], C[2]) - Math.min(A[2], B[2], C[2]));
+          if (diag < 30) continue;
+          var n = Math.min(12, Math.ceil(diag / 11));
+          for (var i2 = 0; i2 <= n; i2++) for (var j2 = 0; j2 <= n - i2; j2++) {
+            var u = i2 / n, w = j2 / n, s = 1 - u - w;
+            var px2 = A[0] * s + B[0] * u + C[0] * w;
+            var py2 = A[1] * s + B[1] * u + C[1] * w;
+            var pz2 = A[2] * s + B[2] * u + C[2] * w;
+            obInsert(px2, py2, pz2, py2);
+            obStats.triSamples = (obStats.triSamples || 0) + 1;
+          }
+        }
+      }
+    });
+    (SD.PLACEMENTS || []).forEach(function (p) {
+      if (p.mat && p.mat.transparent) return;
+      obInsert(p.x, p.y + 2, p.z, p.y - 8);
+      obStats.placements++;
+    });
+    obStats.cells = obGrid.size;
+    obStats.buildMs = Math.round(performance.now() - t0);
+  })();
+  /* camera floor anywhere on the island: terrain or the nearest
+     obstacle roof/deck/canopy, whichever is higher, plus margin */
+  function camFloorAt(x, z) {
+    var fy = Math.max(SD.heightAt(x, z), 0) + 7;
+    var ot = obTopNear(x, z);
+    if (ot > -Infinity) fy = Math.max(fy, ot + 6);
+    return fy;
+  }
   var weather = SD.buildWeather(scene, sun, hemi, renderer);
   if (params.get('time') || params.get('weather')) {
     weather.set(params.get('time'), params.get('weather'));
@@ -192,9 +322,13 @@
     var stalling = state.airborne && state.speed < 36 - flaps * 5 && !state.finished;
     el.warn.textContent = state.fuel <= 0 ? 'FUEL EMPTY' : state.fuel < 18 ? 'LOW FUEL' :
       stalling ? 'STALL' : state.speed > 165 ? 'OVERSPEED' :
-      state.airborne && (function(){ var c=SD.mapPoint(330,330);
-        return Math.abs(state.pos.x-c[0])<520 && Math.abs(state.pos.z-c[1])<520; })() &&
-        state.pos.y < 205 ? 'BUILDINGS — CLIMB' :
+      state.airborne && (function () { /* obstacle roof near/ahead, any town/port/airfield */
+        var f = forward();
+        var ahead = obTopNear(state.pos.x + f.x * 130, state.pos.z + f.z * 130);
+        var here = obTopNear(state.pos.x, state.pos.z);
+        var top = Math.max(ahead, here);
+        return top > state.pos.y - 28 && top - Math.max(SD.heightAt(state.pos.x, state.pos.z), 0) > 14;
+      })() ? 'BUILDINGS — CLIMB' :
       state.airborne && aglFt < 140 && state.ring < 6 ? 'TERRAIN' :
       state.airborne && !gearDown && aglFt < 420 && state.ring >= 6 ? 'GEAR UP' :
       state.hull < 32 ? 'HULL CRITICAL' : '';
@@ -545,6 +679,7 @@
   }
 
   var lastRingSide = null;
+  var buildingHitCd = 0; /* v12 obstacle impact cooldown */
   function stepFlight(dt) {
     var boost = (keys.ShiftLeft || keys.ShiftRight) && state.fuel > 0;
     if (keys.KeyW) state.throttle = Math.min(1, state.throttle + dt * 0.55);
@@ -614,6 +749,7 @@
       if (state.speed > 3) state.yaw += steer * dt * Math.min(0.55, 14 / state.speed);
       fwd = forward();
     }
+    var prevPos = state.pos.clone();
     state.pos.addScaledVector(fwd, ms * dt);
     if (state.airborne) state.pos.addScaledVector(state.wind, dt);
     if (!state.airborne && state.speed > 44 && state.throttle > 0.35 &&
@@ -647,6 +783,39 @@
     if (state.airborne && weather.state.zoneGust > 0.25) {
       state.bank += Math.sin(state.time * 3.7) * dt * weather.state.zoneGust * 0.22;
       state.pitch += Math.cos(state.time * 3.1) * dt * weather.state.zoneGust * 0.13;
+    }
+
+    /* building / tower / crane / tree / deck collision (v12): the
+       fuselage centre may not enter a solid obstacle column, nor a
+       thin deck's height band. Legal landing/taxi on a strip is
+       exempt; under-bridge flight stays legal (thin band only). */
+    if (buildingHitCd > 0) buildingHitCd -= dt;
+    if (!state.crashed && buildingHitCd <= 0 && (state.airborne || state.speed > 14)) {
+      var ob = obCell(state.pos.x, state.pos.z);
+      if (ob) {
+        var obTerrain = Math.max(SD.heightAt(state.pos.x, state.pos.z), 0);
+        var stripNow = airfieldAt();
+        var legalStrip = stripNow && Math.abs(state.pos.y - (stripNow.h + 6.4)) < 10;
+        var solid = ob.base <= ob.top - 12;
+        var hit = !legalStrip && ob.top - obTerrain > 14 &&
+          state.pos.y < ob.top + 3 &&
+          (solid ? state.pos.y > ob.base - 3
+                 : state.pos.y > ob.base - 3 && state.pos.y < ob.top + 3 && ob.top - obTerrain > 10);
+        if (hit) {
+          var roofHit = prevPos.y >= ob.top + 3;
+          damage(state.speed > 120 ? 58 : 34, roofHit ? 'ROOF IMPACT' : 'BUILDING IMPACT');
+          buildingHitCd = 1.2;
+          if (roofHit) {
+            state.pos.y = ob.top + 9;
+            state.pitch = Math.max(state.pitch, 0.14);
+          } else {
+            state.pos.copy(prevPos);
+            state.pitch = Math.max(state.pitch, 0.1);
+          }
+          state.speed *= 0.45;
+          bannerTimer = 2.2;
+        }
+      }
     }
 
     /* ground / water / landing */
@@ -784,6 +953,7 @@
     var desired;
     if (camMode === 4) { /* tower camera */
       desired = new THREE.Vector3(450, SD.RUNWAY.h + 58, SD.RUNWAY.z - 90);
+      desired.y = Math.max(desired.y, camFloorAt(desired.x, desired.z));
       camera.position.copy(desired);
       camera.lookAt(state.pos);
       return;
@@ -801,28 +971,41 @@
       desired = state.pos.clone().addScaledVector(fwd, -43 * portraitPull())
         .addScaledVector(sideOff, 7).add(new THREE.Vector3(0, 11, 0));
     }
-    /* camera collision: sample terrain + downtown tower block along
-       the whole plane->camera segment, not just at the endpoint, and
-       clamp the smoothed position too (lerp used to swing the camera
-       through hillsides and towers between frames) */
-    function camFloor(x, z) {
-      var fy = Math.max(SD.heightAt(x, z), 0) + 7;
-      var cityC = SD.mapPoint(330, 330);
-      if (Math.abs(x - cityC[0]) < 520 && Math.abs(z - cityC[1]) < 520) {
-        fy = Math.max(fy, 205); /* downtown towers */
+    /* camera collision (v12, all areas): lift the desired point above
+       its own terrain/obstacle floor, then pull it in toward the
+       plane until the plane->camera segment (sampled ~9 m, was 4
+       samples downtown-only) clears every roof/deck/canopy it
+       crosses. Pull-in, not endpoint lift: lifting by (floor-y)/t
+       explodes when the obstruction is near the plane and flung the
+       camera 140 m over the roofs in testing. The near-plane third
+       of the segment is exempt — the plane itself may legally be
+       below a neighbouring roofline. */
+    desired.y = Math.max(desired.y, camFloorAt(desired.x, desired.z));
+    function segClear(cand) {
+      var len = Math.hypot(cand.x - state.pos.x, cand.z - state.pos.z);
+      var n = Math.max(4, Math.min(20, Math.ceil(len / 9)));
+      for (var si = Math.ceil(n * 0.3); si <= n; si++) {
+        var cs = si / n;
+        var sx = state.pos.x + (cand.x - state.pos.x) * cs;
+        var sz = state.pos.z + (cand.z - state.pos.z) * cs;
+        var sy = state.pos.y + (cand.y - state.pos.y) * cs;
+        if (sy < camFloorAt(sx, sz) - 4) return false;
       }
-      return fy;
+      return true;
     }
-    for (var cs = 0.25; cs <= 1.001; cs += 0.25) {
-      var sx = state.pos.x + (desired.x - state.pos.x) * cs;
-      var sz = state.pos.z + (desired.z - state.pos.z) * cs;
-      var sy = state.pos.y + (desired.y - state.pos.y) * cs;
-      var floorY = camFloor(sx, sz);
-      if (sy < floorY) desired.y += (floorY - sy) / cs;
+    if (!segClear(desired)) {
+      var pulled = null;
+      for (var pt = 0.9; pt >= 0.2; pt -= 0.1) {
+        var cand = state.pos.clone().addScaledVector(
+          desired.clone().sub(state.pos), pt);
+        if (segClear(cand)) { pulled = cand; break; }
+      }
+      desired = pulled || state.pos.clone().addScaledVector(
+        desired.clone().sub(state.pos), 0.2);
     }
     var k = shotPose > 0 ? 1 : Math.min(1, dt * 4.2);
     camPos.lerp(desired, k);
-    var camMinY = camFloor(camPos.x, camPos.z);
+    var camMinY = camFloorAt(camPos.x, camPos.z);
     if (camPos.y < camMinY) camPos.y = camMinY;
     camera.position.copy(camPos);
     var look = state.pos.clone().addScaledVector(fwd, camMode === 2 ? 2 : 30);
@@ -940,11 +1123,23 @@
   /* ---------- main loop ---------- */
   var clock = new THREE.Clock();
   var worldTime = 24;
-  var shotFrames = 0;
+  var shotFrames = 0, slowFrames = 0;
   function frame() {
     if (shotPose > 0 && shotFrames > 4) return; /* frozen pose: stop rendering */
     requestAnimationFrame(frame);
-    var dt = Math.min(clock.getDelta(), 0.05);
+    var rawDt = clock.getDelta();
+    var dt = Math.min(rawDt, 0.05);
+    /* v12 adaptive quality: if real frames stay >28 ms for ~2 s of
+       flight, step pixel ratio down (1.5 -> 1.25 -> 1 -> 0.85) once
+       per step; never in shot poses, never back up (no oscillation) */
+    if (shotPose === 0 && running && pixelRatioCap > 0.85) {
+      slowFrames = rawDt > 0.028 ? slowFrames + 1 : Math.max(0, slowFrames - 2);
+      if (slowFrames > 110) {
+        slowFrames = 0;
+        pixelRatioCap = Math.max(0.85, pixelRatioCap - 0.25);
+        renderer.setPixelRatio(pixelRatioCap);
+      }
+    }
     worldTime += dt;
     if (shotPose > 0) {
       shotFrames++;
@@ -1031,6 +1226,14 @@
     newMission: newMission, airfieldAt: airfieldAt,
     step: function (n, dt) { for (var i = 0; i < (n || 1); i++) stepFlight(dt || 1 / 60); },
     camPos: function () { return camera.position; },
+    updateCamera: function () { updateCamera(1); },
+    camFloorAt: camFloorAt,
+    obstacleAt: function (x, z) {
+      var c = obCell(x, z);
+      return { top: c ? c.top : null, base: c ? c.base : null,
+        terrain: SD.heightAt(x, z), camFloor: camFloorAt(x, z) };
+    },
+    obstacleStats: function () { return obStats; },
     keys: function () { return keys; },
     airfields: function () { return SD.AIRFIELDS; },
     audit: function () {

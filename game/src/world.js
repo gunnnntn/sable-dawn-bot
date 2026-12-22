@@ -256,7 +256,12 @@
     meadow: new THREE.Color(0x74a856), grass: new THREE.Color(0x598c48),
     forest: new THREE.Color(0x3f7442), deepForest: new THREE.Color(0x2e5634),
     rock: new THREE.Color(0x5f5952), rockDark: new THREE.Color(0x47423c),
-    snow: new THREE.Color(0xeef2f4), field: new THREE.Color(0x86a04e)
+    snow: new THREE.Color(0xeef2f4), field: new THREE.Color(0x86a04e),
+    /* v12 biome tints: dry lowland grass, ploughed earth, algae shore,
+       volcanic ash, alpine scree — muted, never candy */
+    dryGrass: new THREE.Color(0xa8a05e), ploughed: new THREE.Color(0x6e5638),
+    algae: new THREE.Color(0x5e7a52), ash: new THREE.Color(0x3a3632),
+    scree: new THREE.Color(0x7a7268)
   };
 
   function buildTerrain(scene) {
@@ -268,11 +273,13 @@
     var pos = geo.attributes.position;
     var colors = new Float32Array(pos.count * 3);
     var heights = new Float32Array(pos.count);
+    var designXZ = new Float32Array(pos.count * 2); /* v12: biome tints key off design coords */
     for (var i = 0; i < pos.count; i++) {
       var dx = pos.getX(i), dz = pos.getZ(i);
       var h = designHeight(dx, dz);
       var mp = mapPoint(dx, dz);
       heights[i] = h;
+      designXZ[i * 2] = dx; designXZ[i * 2 + 1] = dz;
       pos.setXYZ(i, mp[0], h, mp[1]);
     }
     geo.computeVertexNormals();
@@ -288,6 +295,27 @@
       else if (hh < 105) c.copy(PAL.grass).lerp(PAL.forest, smooth(42, 105, hh));
       else c.copy(PAL.forest).lerp(PAL.deepForest, smooth(105, 175, hh));
       if (patch > 0.62 && hh > 6 && hh < 60) c.lerp(PAL.field, (patch - 0.62) * 1.4);
+      /* v12 biome patchwork (design space, so zones warp with the map):
+         farmland cells in the lowlands alternate crop / dry grass /
+         ploughed earth cell by cell; the shore gets an algae band,
+         the volcano an ash apron, high slopes a scree band. */
+      var ddx = designXZ[j * 2], ddz = designXZ[j * 2 + 1];
+      if (hh > 5 && hh < 58 && slope < 0.16) {
+        var cell = hash(Math.floor(ddx / 95), Math.floor(ddz / 95));
+        var farmBelt = fbm(ddx * 0.0016 - 4, ddz * 0.0016 + 9, 3);
+        if (farmBelt > 0.54) {
+          var cellMat = cell < 0.34 ? PAL.field : cell < 0.62 ? PAL.dryGrass
+            : cell < 0.82 ? PAL.ploughed : PAL.meadow;
+          c.lerp(cellMat, 0.42 * smooth(0.54, 0.68, farmBelt) * (1 - smooth(0.10, 0.16, slope)));
+        }
+      }
+      if (hh > 0.6 && hh < 2.6 && patch > 0.45)
+        c.lerp(PAL.algae, 0.38 * smooth(0.45, 0.7, patch) * (1 - smooth(1.8, 2.6, hh)));
+      var volcD = Math.hypot(ddx - 560, ddz + 520);
+      if (volcD < 380 && hh > 80)
+        c.lerp(PAL.ash, 0.55 * (1 - smooth(150, 380, volcD)) * smooth(80, 140, hh));
+      if (hh > 158 && hh < 212)
+        c.lerp(PAL.scree, 0.4 * smooth(158, 182, hh) * (1 - smooth(196, 212, hh)));
       var rockAmt = smooth(0.30, 0.58, slope);
       if (rockAmt > 0) {
         tmp.copy(PAL.rock).lerp(PAL.rockDark, 0.5 + 0.5 * Math.sin(hh * 0.55));
@@ -320,6 +348,7 @@
     var pos = geo.attributes.position;
     var colors = new Float32Array(pos.count * 3);
     var shallow = new THREE.Color(0x237a8c), mid = new THREE.Color(0x175d82), deep = new THREE.Color(0x0e4066);
+    var reef = new THREE.Color(0x3fae9c); /* v12: turquoise reef flats in the shallows */
     var c = new THREE.Color();
     for (var i = 0; i < pos.count; i++) {
       var dx = pos.getX(i), dz = pos.getZ(i);
@@ -328,6 +357,11 @@
       var depth = -designHeight(dx, dz);
       if (depth < 14) c.copy(shallow).lerp(mid, smooth(0, 14, depth));
       else c.copy(mid).lerp(deep, smooth(14, 60, depth));
+      if (depth > 1 && depth < 13) {
+        var reefPatch = fbm(dx * 0.006 + 31, dz * 0.006 - 17, 3);
+        if (reefPatch > 0.56)
+          c.lerp(reef, 0.5 * smooth(0.56, 0.74, reefPatch) * (1 - smooth(8, 13, depth)));
+      }
       colors[i * 3] = c.r; colors[i * 3 + 1] = c.g; colors[i * 3 + 2] = c.b;
     }
     geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
@@ -1477,6 +1511,19 @@
     });
     return mergeParts(parts);
   }
+  /* v12: columnar poplar/cypress — windbreak silhouette for valleys
+     and farmland, nothing like the round broadleaf or layered pine */
+  function poplarCanopyGeo(seed) {
+    var parts = [];
+    [[0, 17, 0, 4.6, 2.5], [0, 24, 0, 3.8, 2.4], [0, 30.5, 0, 2.7, 2.2],
+     [1.8, 14.5, 0.8, 3.0, 1.9], [-1.9, 15.5, -0.7, 2.9, 1.9]].forEach(function (b, i) {
+      parts.push({
+        geo: blobGeo(b[3], seed + i * 19),
+        m: mat4(b[0], b[1], b[2], 0, i * 1.3, 0, 0.82, b[4], 0.82)
+      });
+    });
+    return mergeParts(parts);
+  }
   function palmTrunkGeo() {
     var parts = [];
     var x = 0, y = 0;
@@ -1620,6 +1667,18 @@
         trunk: palm.geo, canopy: palmFrondGeo(palm.crownX, palm.crownY),
         mat: SD.mat.palmFrond, n: 520, hMin: 2.1, hMax: 16, maxSlope: 0.38,
         hue: [0.29, 0.34], sat: [0.36, 0.52], lit: [0.30, 0.44], sMin: 0.72, sMax: 1.28
+      },
+      { /* v12 poplar/cypress — valley + farmland windbreak columns */
+        trunk: broadTrunkGeo(11, 6), canopy: poplarCanopyGeo(707),
+        mat: SD.mat.pineFoliage, n: 460, hMin: 7, hMax: 98, maxSlope: 0.55,
+        hue: [0.33, 0.38], sat: [0.34, 0.5], lit: [0.22, 0.34], sMin: 0.7, sMax: 1.25
+      },
+      { /* v12 flowering broadleaf — pink/white/gold crowns, low ground
+           near settlements (jacaranda/cherry/frangipani read) */
+        trunk: broadTrunkGeo(12, 10), canopy: broadCanopyGeo(false, 808),
+        mat: SD.mat.broadFoliage, n: 300, hMin: 4.5, hMax: 58, maxSlope: 0.6,
+        hue: [0.26, 0.31], sat: [0.36, 0.5], lit: [0.3, 0.42], sMin: 0.62, sMax: 1.12,
+        flower: true
       }
     ];
     species.forEach(function (sp, si) {
@@ -1652,6 +1711,13 @@
           sp.sat[0] + r() * (sp.sat[1] - sp.sat[0]),
           sp.lit[0] + r() * (sp.lit[1] - sp.lit[0]));
         if (si === 2 && r() < 0.035) col.setHSL(0.075, 0.52, 0.38); /* autumn accent */
+        if (sp.flower) { /* v12 blossom crowns, muted not candy */
+          var fv = r();
+          if (fv < 0.42) col.setHSL(0.93, 0.38, 0.62 + r() * 0.1);       /* pink */
+          else if (fv < 0.68) col.setHSL(0.13, 0.55, 0.58 + r() * 0.1);  /* gold */
+          else if (fv < 0.86) col.setHSL(0.08, 0.18, 0.78 + r() * 0.08); /* white */
+          else col.setHSL(0.76, 0.32, 0.55 + r() * 0.1);                 /* lilac */
+        }
         canopy.setColorAt(i, col);
         col.setHSL(0.07, 0.3, 0.42 + r() * 0.3);
         trunks.setColorAt(i, col);
@@ -1753,6 +1819,35 @@
     });
     registerLOD(grass, grassPts, 3600, 0, 420);
     scene.add(grass);
+
+    /* v12 shore reeds: tall crossed tufts in the wet band just above
+       the waterline (h 0.7–4.2, so the placement audit stays dry) —
+       softens every shoreline, delta and pond edge from the air */
+    var reedGeo = mergeParts([0, 1, 2].map(function (k) {
+      return {
+        geo: new THREE.PlaneGeometry(6.4, 7.6),
+        m: mat4(0, 3.4, 0, 0, k * Math.PI / 3, 0)
+      };
+    }));
+    var reedPts = scatter(1150, function (x, z, h) {
+      return h > 0.7 && h < 4.2 && clearOfTown(x, z, arguments[3]) &&
+        slopeAt(x, z, arguments[3]) < 0.3;
+    });
+    if (reedPts.length) {
+      var reeds = new THREE.InstancedMesh(reedGeo, grassMat, reedPts.length);
+      reedPts.forEach(function (p, i) {
+        var s = 0.75 + r() * 0.85;
+        dummy.position.set(p[0], p[1] - 0.4, p[2]);
+        dummy.rotation.set((r() - 0.5) * 0.14, r() * Math.PI, (r() - 0.5) * 0.14);
+        dummy.scale.set(s, s * (0.9 + r() * 0.5), s);
+        dummy.updateMatrix();
+        reeds.setMatrixAt(i, dummy.matrix);
+        col.setHSL(0.19 + r() * 0.09, 0.38 + r() * 0.2, 0.3 + r() * 0.2);
+        reeds.setColorAt(i, col);
+      });
+      registerLOD(reeds, reedPts, 4200, 0, 460);
+      scene.add(reeds);
+    }
   }
 
   /* ---------- clouds, birds, smoke ---------- */

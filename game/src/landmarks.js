@@ -1703,6 +1703,349 @@
     movers.planes.push({ obj: aiPlane(0.62), kind: 'route',
       from: SD.AIRFIELDS[1], to: SD.AIRFIELDS[0], phase: 0.72, speed: 0.0078 });
 
+    /* ================= v12 BIOME & FIELD VARIETY =================
+       Anti-generic pass: patchwork field districts with hedgerows and
+       poplar windbreaks, coastal tambak ponds, silo/grain landmarks,
+       glasshouses, climate-specific houses (steep A-frame alpine,
+       flat-roof whitewash coast), lake jetty + reeds, river willows,
+       flowering street trees, windpumps, an alpine observatory and
+       two extra navigation beacons. Own rng stream; every solid part
+       is height-guarded so the placement audit stays clean, and all
+       parts merge by material like the rest of the landmarks. */
+    (function biomeVariety() {
+      var vr = SD.rng(120122);
+      var ploughed = new THREE.MeshStandardMaterial({ color: 0x6e5638, roughness: 1 });
+      var fallow = new THREE.MeshStandardMaterial({ color: 0xb3a06a, roughness: 1 });
+      var youngCrop = new THREE.MeshStandardMaterial({ color: 0x7fae4e, roughness: 1 });
+      var lavender = new THREE.MeshStandardMaterial({ color: 0x8a7aa8, roughness: 1 });
+      var sunflower = new THREE.MeshStandardMaterial({ color: 0xc9a83e, roughness: 1 });
+      var hedge = new THREE.MeshStandardMaterial({ color: 0x35582e, roughness: 1 });
+      var siloMat = new THREE.MeshStandardMaterial({ color: 0xcac2b2, roughness: 0.55, metalness: 0.45 });
+      var glasshouse = new THREE.MeshStandardMaterial({
+        color: 0x9fd4d8, roughness: 0.12, metalness: 0.2, transparent: true, opacity: 0.55 });
+      var blossomPink = new THREE.MeshStandardMaterial({ color: 0xd89ab0, roughness: 1 });
+      var blossomGold = new THREE.MeshStandardMaterial({ color: 0xd9b95e, roughness: 1 });
+      function slopeH(x, z) {
+        return Math.max(Math.abs(H(x + 14, z) - H(x - 14, z)),
+          Math.abs(H(x, z + 14) - H(x, z - 14))) / 28;
+      }
+      function poplar(x, z, s) {
+        var y = H(x, z);
+        if (y < 2.5) return;
+        A(SD.mat.bark, new THREE.CylinderGeometry(0.45 * s, 0.8 * s, 10 * s, 6), x, y + 5 * s, z);
+        A(SD.mat.pineFoliage, new THREE.SphereGeometry(4.8 * s, 8, 7),
+          x, y + 19 * s, z, 0, vr() * 3, 0, 0.58, 2.15, 0.58);
+      }
+      function windbreak(x, z, len, vertical) {
+        var n = Math.max(2, Math.round(len / 17));
+        for (var i = 0; i <= n; i++) {
+          var t = -len / 2 + len * i / n;
+          poplar(vertical ? x : x + t, vertical ? z + t : z, 0.9 + vr() * 0.3);
+        }
+      }
+      function hedgerow(x, z, len, vertical) {
+        var n = Math.max(2, Math.round(len / 16));
+        for (var i = 0; i < n; i++) {
+          var t = -len / 2 + len * (i + 0.5) / n;
+          var hx = vertical ? x : x + t, hz = vertical ? z + t : z;
+          if (H(hx, hz) < 1.2) continue;
+          box(hedge, vertical ? 2.6 : len / n + 1.5, 2.6 + vr() * 1.2,
+            vertical ? len / n + 1.5 : 2.6, hx, H(hx, hz) + 1.2, hz);
+        }
+      }
+      /* one patchwork field: terrain-following slab + hedges on two
+         sides, so districts read as worked land, not green paint */
+      function fieldCell(x, z, w, d, mat) {
+        if (H(x, z) < 3 || slopeH(x, z) > 0.42) return false;
+        var corners = [[x - w / 2, z - d / 2], [x + w / 2, z - d / 2],
+          [x - w / 2, z + d / 2], [x + w / 2, z + d / 2]];
+        for (var ci = 0; ci < 4; ci++) if (H(corners[ci][0], corners[ci][1]) < 0.8) return false;
+        slab(mat, x, z, w, d, 0.55);
+        hedgerow(x, z - d / 2, w, false);
+        hedgerow(x - w / 2, z, d, true);
+        return true;
+      }
+      var fieldMats = [M.wheat, SD.mat.crop, youngCrop, ploughed, M.tea, fallow, lavender, sunflower];
+      /* Southgarden farm district (west of town, off the beach road) */
+      [[-545, 545], [-475, 542], [-548, 598], [-478, 596]].forEach(function (c, i) {
+        fieldCell(c[0], c[1], 62, 44, fieldMats[i % fieldMats.length]);
+      });
+      windbreak(-580, 570, 110, true);
+      /* valley fields south of the mountain road, north of the orchard */
+      [[-95, 155], [-25, 138]].forEach(function (c, i) {
+        fieldCell(c[0], c[1], 62, 42, fieldMats[(i + 4) % fieldMats.length]);
+      });
+      windbreak(-60, 182, 120, false);
+      /* east coastal fields between the villas and the oil palms */
+      [[662, 448], [716, 416]].forEach(function (c, i) {
+        fieldCell(c[0], c[1], 56, 40, i ? M.rice : sunflower);
+      });
+      /* delta rice paddies west of the fishing hamlet */
+      [[-702, 535], [-655, 575]].forEach(function (c) {
+        fieldCell(c[0], c[1], 50, 38, M.rice);
+      });
+      /* hay bales + a scarecrow in the Southgarden wheat */
+      for (var hb = 0; hb < 7; hb++) {
+        var hbx = -565 + vr() * 42, hbz = 532 + vr() * 26;
+        A(M.wheat, new THREE.CylinderGeometry(2.6, 2.6, 4.4, 10),
+          hbx, H(hbx, hbz) + 2.6, hbz, 0, vr() * 3, Math.PI / 2);
+      }
+      (function scarecrow(x, z) {
+        var y = H(x, z);
+        A(SD.mat.darkWood, new THREE.CylinderGeometry(0.28, 0.36, 9, 5), x, y + 4.5, z);
+        box(SD.mat.darkWood, 7.5, 0.5, 0.5, x, y + 7.4, z, 0.4);
+        box(M.tent[0], 3.4, 4.6, 1.6, x, y + 5.6, z, 0.4);
+        A(M.wheat, new THREE.ConeGeometry(2.6, 1.8, 9), x, y + 9.6, z);
+      })(-532, 552);
+
+      /* ---- silo cluster + gambrel barn (Southgarden grain landmark) ---- */
+      function silo(x, z, hgt, rad) {
+        var y = H(x, z);
+        A(siloMat, new THREE.CylinderGeometry(rad, rad, hgt, 14), x, y + hgt / 2, z);
+        A(M.red, new THREE.ConeGeometry(rad * 1.12, rad * 0.85, 14), x, y + hgt + rad * 0.42, z);
+        box(SD.mat.metal, 0.7, hgt * 0.92, 0.7, x + rad + 0.5, y + hgt * 0.46, z);
+        return y;
+      }
+      (function grainYard(x, z) {
+        var y = H(x, z);
+        box(M.ballast, 66, 1, 52, x, y + 0.5, z); /* gravel yard */
+        silo(x - 18, z - 10, 42, 8.5);
+        silo(x - 2, z - 12, 36, 7.5);
+        silo(x + 12, z - 10, 30, 6.5);
+        /* elevator tower + conveyor up to the tallest silo */
+        box(siloMat, 11, 48, 11, x + 24, y + 24, z - 10);
+        A(M.red, new THREE.ConeGeometry(8.6, 6, 4), x + 24, y + 51, z - 10, 0, Math.PI / 4, 0);
+        A(SD.mat.metal, new THREE.BoxGeometry(46, 2.2, 2.6), x + 2, y + 43, z - 10, 0, 0, 0.1);
+        /* gambrel barn: red walls, two-pitch roof, white door cross */
+        var bx = x - 6, bz = z + 16, by = H(bx, bz);
+        box(M.red, 34, 13, 22, bx, by + 6.5, bz);
+        box(M.red, 30, 6, 17, bx, by + 16, bz);
+        [-1, 1].forEach(function (side) {
+          A(SD.mat.roofs[1], new THREE.BoxGeometry(36, 0.6, 9.5),
+            bx, by + 15.6, bz + side * 9.6, side * 0.72, 0, 0);
+          A(SD.mat.roofs[1], new THREE.BoxGeometry(32, 0.6, 10.5),
+            bx, by + 20.6, bz + side * 4.4, side * 0.34, 0, 0);
+        });
+        box(M.white, 10, 10, 0.6, bx, by + 5.6, bz + 11.3);
+        box(M.red, 11, 1.4, 0.7, bx, by + 5.6, bz + 11.4, 0);
+        box(M.white, 3.4, 3.4, 0.6, bx, by + 15.8, bz + 8.8);
+        for (var fp = 0; fp < 9; fp++) { /* yard fence */
+          var fpx = x - 32 + fp * 8;
+          box(SD.mat.wood, 0.55, 4.2, 0.55, fpx, H(fpx, z + 26) + 2.1, z + 26);
+        }
+        box(SD.mat.wood, 66, 0.5, 0.4, x, y + 3.6, z + 26);
+      })(-628, 588);
+      /* smaller silo pair by the valley fields */
+      silo(-148, 128, 30, 6.5);
+      silo(-134, 124, 25, 5.5);
+
+      /* ---- glasshouses north of the Southgarden–beach road ---- */
+      [-332, -296, -260].forEach(function (gx) {
+        var gz = 622, gy = H(gx, gz);
+        box(youngCrop, 30, 1.6, 17, gx, gy + 0.9, gz); /* crop rows inside */
+        box(M.white, 31, 4.5, 18, gx, gy + 2.4, gz);
+        [-1, 1].forEach(function (side) {
+          A(glasshouse, new THREE.BoxGeometry(31, 0.4, 11),
+            gx, gy + 7.6, gz + side * 4.4, side * 0.52, 0, 0);
+        });
+        for (var rib = -2; rib <= 2; rib++)
+          box(M.white, 0.7, 5.5, 18.6, gx + rib * 7.4, gy + 6.4, gz);
+      });
+
+      /* ---- tambak: aquaculture ponds east of the beach resort ---- */
+      [[272, 698], [334, 698], [272, 732], [334, 732]].forEach(function (p, i) {
+        slab(i % 2 ? M.rice : M.water, p[0], p[1], 54, 28, 0.5);
+        /* bunds (raised earth banks) on all four sides */
+        hedgerow(p[0], p[1] - 15, 56, false);
+        hedgerow(p[0], p[1] + 15, 56, false);
+        hedgerow(p[0] - 28, p[1], 30, true);
+        hedgerow(p[0] + 28, p[1], 30, true);
+        /* paddle-wheel aerator */
+        var ay = H(p[0], p[1]);
+        box(M.white, 7, 0.8, 2.2, p[0] - 12, ay + 1.6, p[1]);
+        box(M.teal, 1.2, 3.2, 4.6, p[0] - 12, ay + 1.8, p[1]);
+      });
+      simpleHouse(228, 714, -0.5, 0.72, SD.mat.wood, SD.mat.roofs[3], true); /* pond hut on stilts */
+      for (var mg = 0; mg < 16; mg++) { /* mangrove fringe south of the ponds */
+        var mgx = 238 + mg * 9 + vr() * 5, mgz = 756 + vr() * 10;
+        if (H(mgx, mgz) < 0.8) continue;
+        A(SD.mat.darkWood, new THREE.CylinderGeometry(0.35, 1.15, 6, 5), mgx, 2.6, mgz);
+        [-0.5, 0, 0.5].forEach(function (tilt) {
+          A(SD.mat.darkWood, new THREE.CylinderGeometry(0.22, 0.4, 5, 5),
+            mgx + tilt * 3.4, 1.6, mgz, 0, 0, tilt);
+        });
+        A(SD.mat.broadFoliage, new THREE.SphereGeometry(4.6 + vr() * 2, 8, 6),
+          mgx, 8.2, mgz, 0, vr() * 3, 0, 1.15, 0.62, 1.15);
+      }
+      /* banana palms behind the ponds + by Southgarden houses */
+      [[252, 672], [312, 670], [368, 676], [-368, 580], [-352, 596], [-388, 566]].forEach(function (p) {
+        if (H(p[0], p[1]) > 3) palmTree(p[0], p[1], 0.58, M.tea);
+      });
+
+      /* ---- climate houses: steep A-frame alpine cabins ---- */
+      function aFrame(x, z, ry) {
+        var y = H(x, z) - 0.4;
+        box(SD.mat.stone, 17, 2.4, 15, x, y + 1.2, z, ry);
+        var M4 = mat4(x, y, z, 0, ry, 0);
+        function L(mat, geo, lx, ly, lz, rx, lry, rz) {
+          if (!colMap.has(mat)) colMap.set(mat, []);
+          colMap.get(mat).push({ geo: geo, m: M4.clone().multiply(mat4(lx, ly, lz, rx, lry, rz)) });
+        }
+        [-1, 1].forEach(function (side) { /* roof planes reach the ground */
+          L(SD.mat.roofs[2], new THREE.BoxGeometry(16, 0.55, 17.5),
+            0, 8.6, side * 4.1, side * 1.02, 0, 0);
+        });
+        L(SD.mat.wood, new THREE.BoxGeometry(15, 9, 11), 0, 6.4, 0);
+        L(SD.mat.glassLit, new THREE.BoxGeometry(7, 6.4, 0.4), 0, 6.8, 5.7);
+        L(SD.mat.darkWood, new THREE.BoxGeometry(3, 6.4, 0.4), -4.6, 5.4, 5.7);
+        L(SD.mat.brick, new THREE.BoxGeometry(1.8, 6, 1.8), 4.8, 15.5, 0);
+        for (var li = 0; li < 5; li++)
+          L(SD.mat.wood, new THREE.CylinderGeometry(0.6, 0.6, 4.4, 6),
+            9.6, 1.6 + (li > 2 ? 1.1 : 0), -2 + (li % 3) * 1.4, 0, 0, Math.PI / 2);
+      }
+      aFrame(-318, 18, 0.5);
+      aFrame(-312, 78, -0.35);
+      aFrame(-292, 232, 0.9); /* east of the rice terraces, off the switchbacks */
+      /* ---- flat-roof whitewash coastal houses with pergolas ---- */
+      function coastalHouse(x, z, ry) {
+        var y = H(x, z);
+        if (y < 2.2) return;
+        box(M.white, 19, 10.5, 16, x, y + 5.2, z, ry);
+        box(M.white, 20.4, 1.5, 17.4, x, y + 11.2, z, ry); /* parapet slab */
+        box(M.teal, 6, 4.6, 0.6, x - 4.5, y + 5.6, z + 8.2, ry); /* blue shutters */
+        box(M.teal, 6, 4.6, 0.6, x + 4.5, y + 5.6, z + 8.2, ry);
+        box(SD.mat.glassDark, 3.4, 6.8, 0.6, x, y + 3.8, z + 8.2, ry);
+        A(M.teal, new THREE.CylinderGeometry(2.6, 2.6, 3.6, 10), x + 6, y + 13.6, z - 4);
+        /* pergola on the sea side */
+        [[-7, 13], [7, 13], [-7, 19], [7, 19]].forEach(function (p) {
+          A(SD.mat.wood, new THREE.CylinderGeometry(0.4, 0.5, 8, 6), x + p[0], y + 4, z + p[1]);
+        });
+        for (var sl = 0; sl < 6; sl++)
+          box(SD.mat.wood, 16.5, 0.45, 1.5, x, y + 8.2, z + 12.4 + sl * 1.5, ry);
+      }
+      coastalHouse(408, 690, -0.15);
+      coastalHouse(448, 678, 0.1);
+      coastalHouse(-548, 628, 0.3); /* inland: pergola slats cleared the waterline (audit) */
+      coastalHouse(-582, 612, -0.2);
+
+      /* ---- lake shore: jetty, rowboats, reed ring, fishing hut ---- */
+      (function lakeShore() {
+        var deckY = lakeY + 1.6;
+        box(SD.mat.wood, 7, 1, 62, 118, deckY, -62, 0.18); /* jetty into the lake */
+        for (var pi = 0; pi < 6; pi++) {
+          var px = 118 - Math.sin(0.18) * (-26 + pi * 11), pz = -62 + (-26 + pi * 11);
+          [-3, 3].forEach(function (off) {
+            A(SD.mat.darkWood, new THREE.CylinderGeometry(0.5, 0.65, 22, 6),
+              px + off, deckY - 10, pz);
+          });
+        }
+        [[104, -84, 0.4], [132, -76, -0.3], [112, -104, 1.1]].forEach(function (b, i) {
+          A(i % 2 ? M.teal : M.red, new THREE.CylinderGeometry(2.4, 1, 13, 8),
+            b[0], lakeY + 1.1, b[1], 0, b[2], Math.PI / 2);
+          box(SD.mat.wood, 5.5, 0.7, 3.6, b[0], lakeY + 2.6, b[1], b[2]);
+        });
+        for (var ri = 0; ri < 42; ri++) { /* reed ring on the waterline */
+          var a = ri / 42 * Math.PI * 2 + vr() * 0.12;
+          var rx2 = 150 + Math.cos(a) * 138, rz2 = -150 + Math.sin(a) * 110;
+          if (vr() < 0.3) continue;
+          A(SD.mat.broadFoliage, new THREE.ConeGeometry(2.6 + vr() * 1.6, 8 + vr() * 4, 7),
+            rx2, lakeY + 3.4, rz2, (vr() - 0.5) * 0.16, 0, (vr() - 0.5) * 0.16);
+        }
+        simpleHouse(88, -24, 2.6, 0.8, SD.mat.wood, SD.mat.roofs[3], false);
+        windbreak(60, -44, 70, false);
+      })();
+      /* river willows + bamboo at the east-river bend */
+      [[428, 82], [402, 108], [452, 118], [-168, 116], [-196, 84]].forEach(function (p) {
+        var y = H(p[0], p[1]);
+        if (y < 3) return;
+        A(SD.mat.bark, new THREE.CylinderGeometry(0.9, 1.6, 13, 7), p[0], y + 6.5, p[1], 0.1, 0, 0.16);
+        A(SD.mat.broadFoliage, new THREE.SphereGeometry(10.5, 9, 7),
+          p[0] + 2, y + 15.5, p[1], 0, vr() * 3, 0, 1.35, 0.52, 1.35);
+        A(SD.mat.broadFoliage, new THREE.SphereGeometry(7.5, 8, 6),
+          p[0] - 6, y + 12.5, p[1] + 4, 0, vr() * 3, 0, 1.2, 0.5, 1.2);
+      });
+      for (var bb = 0; bb < 26; bb++) {
+        var bbx = 468 + (vr() - 0.5) * 30, bbz = 72 + (vr() - 0.5) * 26;
+        if (H(bbx, bbz) < 3) continue;
+        A(M.tea, new THREE.CylinderGeometry(0.32, 0.42, 17 + vr() * 6, 5),
+          bbx, H(bbx, bbz) + 9, bbz, (vr() - 0.5) * 0.14, 0, (vr() - 0.5) * 0.14);
+        A(SD.mat.broadFoliage, new THREE.SphereGeometry(3.4, 7, 5),
+          bbx, H(bbx, bbz) + 18.5, bbz, 0, vr() * 3, 0, 1, 0.7, 1);
+      }
+      /* flowering street trees on the city avenue + park corners */
+      [[245, 386], [345, 386], [435, 386], [292, 478], [368, 478], [292, 518], [368, 518]]
+        .forEach(function (p, i) {
+          var y = H(p[0], p[1]);
+          A(SD.mat.bark, new THREE.CylinderGeometry(0.55, 0.9, 9, 6), p[0], y + 4.5, p[1]);
+          A(i % 2 ? blossomGold : blossomPink, new THREE.SphereGeometry(6.8, 9, 7),
+            p[0], y + 13.5, p[1], 0, vr() * 3, 0, 1.15, 0.72, 1.15);
+          box(M.ballast, 7, 0.5, 7, p[0], y + 0.4, p[1]); /* tree pit */
+        });
+
+      /* ---- American windpumps (multi-blade, spinning) ---- */
+      function windpump(x, z) {
+        var y = H(x, z);
+        [[-4, -4], [4, -4], [-4, 4], [4, 4]].forEach(function (p) {
+          A(SD.mat.metal, new THREE.CylinderGeometry(0.35, 0.5, 30, 5),
+            x + p[0] * 0.45, y + 15, z + p[1] * 0.45, p[1] * 0.028, 0, -p[0] * 0.028);
+        });
+        box(SD.mat.metal, 7, 0.6, 7, x, y + 17, z);
+        var rotor = new THREE.Group();
+        for (var bl = 0; bl < 12; bl++) {
+          var blade = new THREE.Mesh(new THREE.BoxGeometry(2.4, 8.6, 0.25), siloMat);
+          blade.position.y = 5.2;
+          var holder = new THREE.Group();
+          holder.rotation.z = bl / 12 * Math.PI * 2;
+          holder.add(blade);
+          rotor.add(holder);
+        }
+        var tail = new THREE.Mesh(new THREE.BoxGeometry(0.3, 5.5, 8), M.red);
+        tail.position.set(0, 0, -8);
+        rotor.add(tail);
+        var mp = SD.mapPoint(x, z);
+        rotor.position.set(mp[0], SD.heightAt(mp[0], mp[1]) + 31.5, mp[1] + 2.2);
+        group.add(rotor);
+        movers.spinners.push({ obj: rotor, axis: 'z', speed: 0.9 + vr() * 0.5 });
+        A(M.teal, new THREE.CylinderGeometry(4.6, 4.6, 5, 12), x + 9, y + 2.5, z + 4); /* stock tank */
+      }
+      windpump(-452, 572);
+      windpump(688, 478);
+
+      /* ---- alpine observatory on the east-peak shoulder ---- */
+      (function observatory(x, z) {
+        var y = H(x, z);
+        A(M.concrete, new THREE.CylinderGeometry(21, 24, 4, 18), x, y + 1, z); /* platform */
+        A(M.white, new THREE.CylinderGeometry(11, 12.5, 15, 16), x, y + 10.5, z);
+        A(siloMat, new THREE.SphereGeometry(11.6, 18, 12, 0, Math.PI * 2, 0, Math.PI / 2),
+          x, y + 18, z);
+        box(M.darkRock, 4.6, 12, 1.2, x, y + 23.5, z + 10.6, 0); /* dome slit */
+        box(M.white, 20, 8, 13, x + 24, y + 6, z + 8, 0.4); /* annex */
+        A(SD.mat.roofs[1], new THREE.BoxGeometry(22, 0.8, 15), x + 24, y + 10.4, z + 8, 0.1, 0.4, 0);
+        var padY = H(x - 30, z + 18); /* helipad terraced into its own ground */
+        A(M.darkRock, new THREE.CylinderGeometry(13, 15, 3.4, 20), x - 30, padY + 0.8, z + 18);
+        A(M.dash, new THREE.CylinderGeometry(9, 9, 0.5, 20), x - 30, padY + 2.6, z + 18);
+        A(M.darkRock, new THREE.CylinderGeometry(7.4, 7.4, 0.6, 20), x - 30, padY + 2.65, z + 18);
+        poplar(x + 34, z - 14, 0.8);
+        poplar(x - 38, z - 10, 0.75);
+      })(402, -138);
+
+      /* ---- extra navigation beacons: SE islet + west cape ---- */
+      function beacon(x, z, baseY, hgt) {
+        for (var i = 0; i < 4; i++) {
+          A(i % 2 ? M.red : M.white,
+            new THREE.CylinderGeometry(3.4 - i * 0.4, 3.9 - i * 0.4, hgt / 4, 12),
+            x, baseY + hgt / 8 + i * hgt / 4, z);
+        }
+        A(SD.mat.metal, new THREE.CylinderGeometry(3.4, 3.4, 1, 12), x, baseY + hgt + 0.5, z);
+        A(SD.mat.glassLit, new THREE.SphereGeometry(2.1, 10, 8), x, baseY + hgt + 3.4, z);
+        A(M.darkRock, new THREE.ConeGeometry(3.2, 3.4, 10), x, baseY + hgt + 6.4, z);
+        box(M.white, 12, 7, 10, x - 10, baseY + 3.5, z + 10, 0.3); /* keeper hut, along the contour */
+        A(M.red, new THREE.BoxGeometry(14, 0.7, 12), x - 10, baseY + 7.6, z + 10, 0.14, 0.3, 0);
+      }
+      beacon(1036, 578, 44, 34);       /* SE islet cone flank */
+      beacon(-824, 428, H(-824, 428), 30); /* west cape, by the far-west cottages */
+    })();
+
     /* build all merged parts */
     colMap.forEach(function (parts, mat) {
       var mesh = new THREE.Mesh(SD.mergeParts(parts), mat);
