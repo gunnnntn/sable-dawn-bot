@@ -18,7 +18,9 @@ home to the strip while the village windows are still lit.
 - **A / D** or **← / →** — bank
 - **↑ / ↓** — climb / descend
 - **Shift** — boost (burns fuel fast)
-- **C** — chase / cockpit / side camera
+- **C** — chase / cockpit / side camera · **V** — all five cameras
+- **Enter** — pause (also auto-pauses when the tab is hidden)
+- **H** — full HUD · **N** — mute · **L** — difficulty (all remembered)
 - **R** — restart the run
 - **B** — brake on the ground · **1-4** — delivery missions
 - Touch devices get the full control set on screen — throttle, brake,

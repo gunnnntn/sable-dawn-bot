@@ -187,8 +187,23 @@
   if (shotPose === 6) weather.set('sunset', 'clear');
   if (shotPose === 7) weather.set('day', 'storm');
   if (shotPose === 5) weather.set('sunset', 'clear');
-  var autopilot = false, flaps = 0, gearDown = true, engineOn = true, muted = false, qualityLow = /[?&]quality=low/.test(location.search);
-  var difficulty = 'NORMAL'; /* BEGINNER / NORMAL / REALISTIC / FULL — L cycles */
+  /* settings persist (v13): mute / full HUD / difficulty survive reload */
+  var settings = (function () {
+    try { return JSON.parse(localStorage.getItem('sable-dawn-settings') || '{}'); }
+    catch (e) { return {}; }
+  })();
+  function saveSettings() {
+    try {
+      localStorage.setItem('sable-dawn-settings', JSON.stringify({
+        muted: muted, bigHud: document.body.classList.contains('big-hud'),
+        difficulty: difficulty }));
+    } catch (e) {}
+  }
+  var autopilot = false, flaps = 0, gearDown = true, engineOn = true,
+      muted = !!settings.muted, qualityLow = /[?&]quality=low/.test(location.search);
+  var difficulty = ['BEGINNER', 'NORMAL', 'REALISTIC', 'FULL'].indexOf(settings.difficulty) >= 0
+    ? settings.difficulty : 'NORMAL'; /* L cycles */
+  if (settings.bigHud) document.body.classList.add('big-hud');
   var prevY = 0, vspeedFpm = 0, atcTimer = 0;
   var plane = SD.buildAircraft();
   scene.add(plane);
@@ -215,6 +230,7 @@
   resetState();
   var camMode = 0; /* 0 chase, 1 cockpit, 2 side */
   var running = shotPose > 0;
+  var paused = false; /* v13: Enter/Esc, touch PAUSE, auto on tab hide */
   var keys = {};
 
   /* ---------- HUD ---------- */
@@ -222,7 +238,7 @@
   ['missionText', 'ringDots', 'score', 'combo', 'clock', 'alt', 'speed', 'heading',
    'ringDist', 'compassStrip', 'fuelFill', 'hullFill', 'thrFill', 'fuelVal',
    'hullVal', 'thrVal', 'banner', 'warn', 'ringArrow', 'overlay', 'vspeed', 'gps',
-   'phase', 'atc', 'minimap', 'bigmap', 'bigmapCanvas'].forEach(function (id) {
+   'phase', 'atc', 'minimap', 'bigmap', 'bigmapCanvas', 'pauseCard'].forEach(function (id) {
     el[id] = document.getElementById(id);
   });
   var strip = '';
@@ -449,7 +465,7 @@
       if (!AC) return;
       var ctx = audio.ctx = new AC();
       audio.master = ctx.createGain();
-      audio.master.gain.value = 0.5;
+      audio.master.gain.value = muted ? 0 : 0.5;
       audio.master.connect(ctx.destination);
       audio.engine = ctx.createOscillator();
       audio.engine.type = 'sawtooth';
@@ -489,23 +505,44 @@
     setTimeout(function () { tone(clean ? 1760 : 1174, 0.65, 'sine', 0.18); }, 110);
   }
 
+  /* ---------- pause / restart (v13) ---------- */
+  function setPaused(on) {
+    if (!running || paused === on || shotPose > 0) return; /* shot poses never pause */
+    paused = on;
+    keys = {}; /* no stuck throttle/bank across a pause */
+    el.pauseCard.style.display = on ? 'flex' : 'none';
+    if (on) tone(660, 0.12, 'sine', 0.08);
+    else { clock.getDelta(); tone(880, 0.12, 'sine', 0.08); }
+  }
+  function restartRun() {
+    resetState();
+    flaps = 0; gearDown = true; autopilot = false; camMode = 0;
+    lastRingSide = null; keys = {};
+    paused = false; el.pauseCard.style.display = 'none';
+    running = true; el.overlay.style.display = 'none';
+    banner('MAIL RUN', 'SIX RINGS · THEN HOME'); showHelp(8); showATC(7);
+  }
+  document.getElementById('resumeBtn').addEventListener('click', function () { setPaused(false); });
+  document.getElementById('restartBtn').addEventListener('click', restartRun);
+  /* leaving the tab mid-flight must not crash the mail run */
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden) setPaused(true);
+  });
+  window.addEventListener('blur', function () { setPaused(true); });
+
   /* ---------- input ---------- */
   window.addEventListener('keydown', function (e) {
     keys[e.code] = true;
     if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].indexOf(e.code) >= 0) e.preventDefault();
     if (e.repeat) return; /* holding C/F/G/H... toggles once, not 30x/s */
+    if ((e.code === 'Enter' || e.code === 'Escape') && running) { setPaused(!paused); return; }
+    if (paused && ['KeyR', 'KeyN', 'KeyH'].indexOf(e.code) < 0) { keys[e.code] = false; return; }
     if (e.code === 'KeyC' && running) {
       camMode = (camMode + 1) % 3;
       banner(['CHASE CAMERA', 'COCKPIT', 'SIDE CAMERA'][camMode], '', true);
       bannerTimer = 1.1;
     }
-    if (e.code === 'KeyR') {
-      resetState();
-      flaps = 0; gearDown = true; autopilot = false; camMode = 0;
-      lastRingSide = null; keys = {};
-      running = true; el.overlay.style.display = 'none';
-      banner('MAIL RUN', 'SIX RINGS · THEN HOME'); showHelp(8); showATC(7);
-    }
+    if (e.code === 'KeyR') restartRun();
     if (['Digit1', 'Digit2', 'Digit3', 'Digit4'].indexOf(e.code) >= 0) {
       newMission(parseInt(e.code.slice(5), 10) - 1);
     }
@@ -522,7 +559,7 @@
     if (e.code === 'KeyN') {
       muted = !muted;
       if (audio.master) audio.master.gain.value = muted ? 0 : 0.5;
-      banner('SOUND', muted ? 'MUTED' : 'ON', true); bannerTimer = 0.9;
+      banner('SOUND', muted ? 'MUTED' : 'ON', true); bannerTimer = 0.9; saveSettings();
     }
     if (e.code === 'KeyM') {
       var show = el.bigmap.style.display !== 'flex';
@@ -533,13 +570,13 @@
     if (e.code === 'KeyH') {
       var full = document.body.classList.toggle('big-hud');
       banner(full ? 'FULL HUD' : 'MINIMAL HUD', full ? 'ALL INSTRUMENTS' : 'H FOR FULL HUD', true);
-      showHelp(6);
+      showHelp(6); saveSettings();
     }
     if (e.code === 'KeyL') {
       var modes = ['BEGINNER', 'NORMAL', 'REALISTIC', 'FULL'];
       difficulty = modes[(modes.indexOf(difficulty) + 1) % modes.length];
       banner('DIFFICULTY', difficulty + (difficulty === 'BEGINNER' ? ' · ASSISTED + UNLIMITED FUEL' : ''), true);
-      bannerTimer = 1.4;
+      bannerTimer = 1.4; saveSettings();
     }
   });
   window.addEventListener('keyup', function (e) { keys[e.code] = false; });
@@ -547,7 +584,7 @@
     initAudio();
     if (audio.ctx && audio.ctx.resume) audio.ctx.resume();
     el.overlay.style.display = 'none';
-    running = true;
+    running = true; paused = false; el.pauseCard.style.display = 'none';
     banner('MAIL RUN', 'SIX RINGS · THEN HOME');
     showHelp(12); showATC(7);
   });
@@ -561,7 +598,7 @@
       try { btn.setPointerCapture(e.pointerId); } catch (err) {}
       active[e.pointerId] = true;
       btn.classList.add('on');
-      if (!running) document.getElementById('startBtn').click();
+      if (!running && !document.getElementById('startBtn').disabled) document.getElementById('startBtn').click();
       if (hold) keys[hold] = true;
       if (tap === 'JOB') { /* cycle PACKAGE/PASSENGER/MEDICINE/CARGO */
         window.dispatchEvent(new KeyboardEvent('keydown',
@@ -1127,6 +1164,7 @@
   function frame() {
     if (shotPose > 0 && shotFrames > 4) return; /* frozen pose: stop rendering */
     requestAnimationFrame(frame);
+    if (paused) { clock.getDelta(); renderer.render(scene, camera); return; }
     var rawDt = clock.getDelta();
     var dt = Math.min(rawDt, 0.05);
     /* v12 adaptive quality: if real frames stay >28 ms for ~2 s of
@@ -1284,6 +1322,7 @@
     systems: function () {
       return {
         autopilot: autopilot, flaps: flaps, gearDown: gearDown, engineOn: engineOn,
+        muted: muted, paused: paused,
         difficulty: difficulty, weather: weather.label(), zone: weather.state.zone,
         mission: state.mission ? { type: state.mission.type, from: state.mission.from.code,
           to: state.mission.to.code, pay: state.mission.pay, picked: state.mission.picked } : null,

@@ -99,6 +99,32 @@
     color:#23160a; background:linear-gradient(180deg,#ffd98a,#f0a856); border:0; border-radius:12px;
     padding:14px 44px; cursor:pointer; box-shadow:0 6px 22px rgba(0,0,0,.45); }
   #startBtn:hover { filter:brightness(1.07); }
+  #startBtn:disabled { filter:grayscale(.55) brightness(.72); cursor:wait; box-shadow:none; }
+  /* boot state (v13): the golden mail ring is the loading mark — same
+     ornament as the route rings, not a generic spinner */
+  #bootStatus { margin-top:16px; font-size:13px; letter-spacing:.18em;
+    text-transform:uppercase; color:#bcd2e2; }
+  #bootStatus .ring { display:inline-block; width:15px; height:15px; margin-right:9px;
+    border:3px solid rgba(255,214,150,.25); border-top-color:#ffd98a; border-radius:50%;
+    vertical-align:-3px; animation:bootspin 1s linear infinite; }
+  @keyframes bootspin { to { transform:rotate(360deg); } }
+  #bootStatus.error { color:#ff9a7a; letter-spacing:.06em; text-transform:none; font-size:14.5px; }
+  #reloadBtn { display:none; margin-top:14px; font-size:16px; font-weight:700;
+    letter-spacing:.12em; color:#23160a; background:linear-gradient(180deg,#ffd98a,#f0a856);
+    border:0; border-radius:12px; padding:12px 36px; cursor:pointer; min-height:48px; }
+  /* pause card: same card language as the menu, flight frozen behind it */
+  #pauseCard { position:fixed; inset:0; z-index:18; display:none;
+    align-items:center; justify-content:center;
+    background:radial-gradient(ellipse at 50% 42%, rgba(20,38,58,.22), rgba(6,16,28,.66)); }
+  #pauseCard .inner { text-align:center; background:rgba(8,26,44,.86);
+    border:1px solid rgba(255,214,150,.45); border-radius:18px; padding:28px 42px 24px; margin:20px; }
+  #pauseCard h1 { margin:0; font-size:34px; letter-spacing:.22em; color:#ffd98a; }
+  #pauseCard p { font-size:14px; color:#d8e4ee; margin:10px 0 4px; line-height:1.6; }
+  #pauseCard p b { color:#ffd98a; }
+  #pauseCard button { margin:14px 6px 0; font-size:16px; font-weight:700; letter-spacing:.12em;
+    min-height:48px; padding:12px 30px; border-radius:12px; cursor:pointer; }
+  #resumeBtn { color:#23160a; background:linear-gradient(180deg,#ffd98a,#f0a856); border:0; }
+  #restartBtn { color:#ffd98a; background:transparent; border:1px solid rgba(255,214,150,.55); }
   #warn { position:fixed; z-index:11; top:16px; left:50%; transform:translateX(-50%);
     font-size:17px; font-weight:800; letter-spacing:.2em; color:#ff9a7a;
     text-shadow:0 2px 10px rgba(0,0,0,.7); opacity:0; transition:opacity .2s; pointer-events:none; }
@@ -118,10 +144,11 @@
   body.big-hud #help { font-size:14px; opacity:1; pointer-events:auto; }
   body.big-hud #help .help-short { display:none; }
   body.big-hud #help .help-full { display:inline; }
-  #startBtn:focus-visible, #touch button:focus-visible {
+  #startBtn:focus-visible, #reloadBtn:focus-visible, #pauseCard button:focus-visible, #touch button:focus-visible {
     outline:3px solid #ffd98a; outline-offset:2px; }
   @media (prefers-reduced-motion: reduce) {
     #banner, #help, #atc, #warn, .bar .fill { transition:none; }
+    #bootStatus .ring { animation:none; }
   }
   /* touch controls: hidden on desktop, shown for coarse pointers.
      Every flight-critical key has a touch twin (boost/flaps/gear/map/
@@ -164,8 +191,8 @@
     #touchL { bottom:calc(198px + env(safe-area-inset-bottom)); }
     #touchR { bottom:calc(198px + env(safe-area-inset-bottom)); }
     #touch button { width:52px; height:52px; font-size:16px; }
-    #touchTop { top:calc(146px + env(safe-area-inset-top)); }
-    #touchTop button { width:54px; height:42px; font-size:12px; }
+    #touchTop { top:calc(172px + env(safe-area-inset-top)); }
+    #touchTop button { width:54px; height:44px; font-size:12px; }
     #flightBox .v { white-space:nowrap; font-size:11.5px; }
   }
 </style>
@@ -220,6 +247,7 @@
 <div id="touch">
   <div class="cluster" id="touchTop">
     <button data-tap="KeyM" aria-label="Map">MAP</button>
+    <button data-tap="Enter" aria-label="Pause">PAUSE</button>
     <button data-tap="KeyR" aria-label="Restart">RST</button>
   </div>
   <div class="cluster" id="touchL">
@@ -247,7 +275,16 @@
     </div>
   </div>
 </div>
-<div id="help"><span class="help-short"><b>W/S</b> throttle <b>A/D</b> bank <b>↑/↓</b> pitch <b>Shift</b> boost <b>F</b> flaps <b>G</b> gear <b>B</b> brake <b>C</b> camera <b>M</b> map <b>H</b> full HUD</span><span class="help-full"><b>W/S</b> throttle <b>A/D</b> bank <b>Q/E</b> rudder <b>F</b> flaps <b>G</b> gear <b>B</b> brake <b>P</b> autopilot <b>C</b> camera <b>T</b> time <b>Y</b> weather <b>M</b> map <b>1-4</b> missions <b>H</b> minimal HUD <b>V</b> quality <b>Enter</b> pause <b>N</b> mute <b>R</b> restart</span></div>
+<div id="help"><span class="help-short"><b>W/S</b> throttle <b>A/D</b> bank <b>↑/↓</b> pitch <b>Shift</b> boost <b>F</b> flaps <b>G</b> gear <b>B</b> brake <b>C</b> camera <b>M</b> map <b>H</b> full HUD</span><span class="help-full"><b>W/S</b> throttle <b>A/D</b> bank <b>Q/E</b> rudder <b>F</b> flaps <b>G</b> gear <b>B</b> brake <b>P</b> autopilot <b>C</b> camera <b>T</b> time <b>Y</b> weather <b>M</b> map <b>1-4</b> missions <b>H</b> minimal HUD <b>V</b> all cameras <b>L</b> difficulty <b>I</b> engine <b>Enter</b> pause <b>N</b> mute <b>R</b> restart</span></div>
+
+<div id="pauseCard" role="dialog" aria-label="Paused">
+  <div class="inner">
+    <h1>PAUSED</h1>
+    <p>The mail can wait a moment. <b>Enter</b> resume · <b>R</b> restart<br>
+       <b>N</b> sound · <b>H</b> full HUD — settings are remembered.</p>
+    <button id="resumeBtn">RESUME</button><button id="restartBtn">RESTART</button>
+  </div>
+</div>
 
 <div id="overlay">
   <div id="card">
@@ -268,15 +305,61 @@
       Right thumb <b>BANK</b> turn · <b>NOSE</b> climb / descend<br>
       <b>FLAP</b> <b>GEAR</b> <b>CAM</b> <b>JOB</b> missions · <b>MAP</b> <b>RST</b> restart
     </div>
-    <button id="startBtn">TAKE OFF</button>
+    <div id="bootStatus" aria-live="polite"><span class="ring"></span><span id="bootText">Loading — building the island…</span></div>
+    <button id="startBtn" disabled>LOADING…</button>
+    <button id="reloadBtn">RELOAD</button>
   </div>
 </div>
 
-<script src="vendor/three.min.js"></script>
-<script src="src/textures.js"></script>
-<script src="src/world.js"></script>
-<script src="src/landmarks.js"></script>
-<script src="src/aircraft.js"></script>
-<script src="src/main.js"></script>
+<script>
+/* Boot loader (v13): scripts load in order AFTER the loading card has
+   painted, so a slow island build shows a state instead of a blank
+   page, and a failed script / missing WebGL shows an in-style error
+   with a reload button — never a dead TAKE OFF button, never a native
+   popup. */
+(function () {
+  var steps = [
+    ['vendor/three.min.js', 'Loading — charts and coastline…'],
+    ['src/textures.js', 'Loading — painting the harbour…'],
+    ['src/world.js', 'Loading — raising the island…'],
+    ['src/landmarks.js', 'Loading — towns, port and farms…'],
+    ['src/aircraft.js', 'Loading — fuelling Kestrel…'],
+    ['src/main.js', 'Loading — clearing the strip…']
+  ];
+  var done = false;
+  function bootError(why) {
+    if (done) return; done = true;
+    var bs = document.getElementById('bootStatus');
+    bs.className = 'error';
+    bs.textContent = 'The mail plane could not start (' + why + '). ' +
+      'Check your connection / WebGL, then reload.';
+    document.getElementById('startBtn').style.display = 'none';
+    var rb = document.getElementById('reloadBtn');
+    rb.style.display = 'inline-block';
+    rb.addEventListener('click', function () { location.reload(); });
+  }
+  window.addEventListener('error', function (e) {
+    if (!done && !window.__sable) bootError('script error');
+  });
+  function load(i) {
+    if (i >= steps.length) {
+      if (!window.__sable) { bootError('world did not initialise'); return; }
+      done = true;
+      document.getElementById('bootStatus').style.display = 'none';
+      var b = document.getElementById('startBtn');
+      b.disabled = false; b.textContent = 'TAKE OFF';
+      return;
+    }
+    document.getElementById('bootText').textContent =
+      steps[i][1] + ' (' + (i + 1) + '/' + steps.length + ')';
+    var sc = document.createElement('script');
+    sc.src = steps[i][0];
+    sc.onload = function () { load(i + 1); };
+    sc.onerror = function () { bootError(steps[i][0] + ' failed to load'); };
+    document.body.appendChild(sc);
+  }
+  requestAnimationFrame(function () { requestAnimationFrame(function () { load(0); }); });
+})();
+</script>
 </body>
 </html>
